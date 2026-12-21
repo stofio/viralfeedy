@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd /srv/superpoke/public
+case "$SSH_ORIGINAL_COMMAND" in
+  check) test "$(id -un)" = spdeploy && echo restricted ;;
+  publish)
+    file=$(mktemp .page.XXXXXXXX)
+    trap 'rm -f "$file"' EXIT
+    cat > "$file"
+    test -s "$file"
+    php8.3 -n -l "$file"
+    chmod 644 "$file"
+    mv -fT "$file" index.php ;;
+  *) exit 1 ;;
+esac

@@ -1,0 +1,86 @@
+set -euo pipefail
+. /etc/os-release
+[[ $ID == ubuntu && $VERSION_ID == 24.04 && $EUID == 0 ]]
+grep -Fq " $blob" /root/.ssh/authorized_keys
+for site in /etc/nginx/sites-enabled/*; do
+  [[ ! -e $site || $site == */default || $site == */superpoke ]]
+done
+if ! swapon --show=SIZE --bytes --noheadings | grep -qw 2147483648; then
+  [[ ! -e /swap-superpoke && $(df -Pm / | awk 'END{print $4}') -gt 3072 ]]
+  install -m600 /dev/null /swap-superpoke
+  dd if=/dev/zero of=/swap-superpoke bs=1M count=2048 status=none
+  mkswap /swap-superpoke
+  swapon /swap-superpoke
+fi
+if [[ -f /swap-superpoke ]] && ! grep -q '^/swap-superpoke ' /etc/fstab; then
+  echo '/swap-superpoke none swap sw 0 0' >> /etc/fstab
+fi
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y nginx php8.3-{cli,fpm,mysql} mariadb-server ufw cron unattended-upgrades fail2ban curl
+ufw allow 22/tcp
+ufw allow 80/tcp
+ufw default deny incoming
+ufw --force enable
+echo -e '[sshd]\nenabled = true\nbackend = systemd' >/etc/fail2ban/jail.d/superpoke.local
+systemctl restart fail2ban
+systemctl enable --now nginx mariadb php8.3-fpm cron fail2ban unattended-upgrades
+if ! id spdeploy >/dev/null 2>&1; then
+  useradd -m -s /bin/bash spdeploy
+  touch /etc/superpoke-deploy-managed
+fi
+test -f /etc/superpoke-deploy-managed
+[[ $(id -Gn spdeploy) == spdeploy ]]
+install -d -m755 -o root /home/spdeploy /home/spdeploy/.ssh /srv/superpoke
+install -d -m755 -o spdeploy /srv/superpoke/public
+install -m755 receive /usr/local/bin/superpoke-receive
+echo "restrict,command=\"/usr/local/bin/superpoke-receive\" $pub" >/home/spdeploy/.ssh/authorized_keys
+chmod 644 /home/spdeploy/.ssh/authorized_keys
+cat >/etc/ssh/sshd_config.d/00-superpoke.conf <<'CONF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+CONF
+sshd -t
+systemctl reload ssh
+install -d -m750 -g www-data /etc/superpoke
+if [[ ! -f /etc/superpoke/db-password ]]; then
+  (umask 077; openssl rand -hex 32 >/etc/superpoke/db-password)
+fi
+password=$(cat /etc/superpoke/db-password)
+[[ $password =~ ^[0-9a-f]{64}$ ]]
+mariadb <<SQL
+CREATE DATABASE IF NOT EXISTS superpoke CHARACTER SET utf8mb4;
+CREATE USER IF NOT EXISTS 'superpoke'@'localhost' IDENTIFIED BY '$password';
+GRANT SELECT, INSERT, UPDATE, DELETE ON superpoke.* TO 'superpoke'@'localhost';
+SQL
+chown root:www-data /etc/superpoke/db-password
+chmod 640 /etc/superpoke/db-password
+MYSQL_PWD="$password" mariadb -u superpoke superpoke -e 'SELECT 1'
+install -d -m700 /var/backups/superpoke
+install -m700 backup /usr/local/sbin/superpoke-backup
+/usr/local/sbin/superpoke-backup
+echo '17 3 * * * root /usr/local/sbin/superpoke-backup' >/etc/cron.d/superpoke
+sed -i -E 's/^pm = .*/pm = ondemand/;s/^pm.max_children = .*/pm.max_children = 3/' /etc/php/8.3/fpm/pool.d/www.conf
+echo 'expose_php = Off' >/etc/php/8.3/fpm/conf.d/99-superpoke.ini
+php-fpm8.3 -t
+systemctl restart php8.3-fpm
+cat >/etc/nginx/sites-available/superpoke <<'CONF'
+server {
+    listen 80 default_server;
+    server_name 167.99.89.176;
+    server_tokens off;
+    root /srv/superpoke/public;
+    add_header X-Content-Type-Options nosniff;
+    location = / {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /srv/superpoke/public/index.php;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+    }
+    location / { return 404; }
+}
+CONF
+if [[ -L /etc/nginx/sites-enabled/default ]]; then unlink /etc/nginx/sites-enabled/default; fi
+ln -sfn ../sites-available/superpoke /etc/nginx/sites-enabled/superpoke
+nginx -t
+systemctl reload nginx

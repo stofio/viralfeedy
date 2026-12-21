@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd /var/backups/superpoke
+exec 9>.lock
+flock -n 9
+file=$(mktemp)
+trap 'rm -f "$file"' EXIT
+mariadb-dump --single-transaction --routines --events --databases superpoke | gzip > "$file"
+gzip -t "$file"
+mv "$file" "$(date -u +%FT%H%M%SZ).sql.gz"
+find . -name '*.sql.gz' -type f -mtime +13 -delete
