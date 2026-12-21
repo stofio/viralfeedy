@@ -3,11 +3,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      provision:
-        description: Provision dedicated Ubuntu host and retire root deployment key
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency: superpoke-production
@@ -22,39 +17,12 @@ jobs:
           persist-credentials: false
       - shell: bash
         env:
-          PROVISION: ${{ inputs.provision }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
           source ops/connect
-          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
-          if [[ "$PROVISION" == true ]]; then
-            [[ "$SSH_USER" == root ]]
-            remote "$SSH_USER" 'test "$(id -u)" = 0 && . /etc/os-release && test "$VERSION_ID" = 24.04'
-            pub=$(ssh-keygen -y -f "$key" | cut -d' ' -f1,2)
-            blob=${pub#* }
-            [[ "$blob" =~ ^[a-zA-Z0-9+/=]+$ ]]
-            tar -C ops -cf - setup receive backup |
-              remote root "set -eu; d=\$(mktemp -d); cd \"\$d\"; tar -xf -; pub='$pub' blob='$blob' bash setup; rm setup receive backup; rmdir \"\$d\""
-          elif ! remote spdeploy check | grep -qx restricted; then
-            remote "$SSH_USER" 'id -u; . /etc/os-release; echo "$ID $VERSION_ID"; swapon --show; ls /etc/nginx/sites-enabled; df -h /'
-            echo 'Provisioning required before deployment'
-            exit 1
-          fi
           remote spdeploy check | grep -qx restricted
           remote spdeploy publish <public/index.php
           curl --noproxy '*' --retry 4 --retry-all-errors -fsS --max-time 10 -D headers "http://$SSH_HOST/?v=$GITHUB_SHA" -o page
           grep -iq '^X-SuperPoke: ready' headers
           grep -Fq '<title>SuperPoke</title>' page
-          if [[ "$PROVISION" == true ]]; then
-            remote root "bash -se -- '$blob'" <<'RETIRE'
-          cd /root/.ssh
-          tmp=$(mktemp)
-          awk -v key="$1" '{for(i=1;i<=NF;i++) if($i==key) next; print}' authorized_keys > "$tmp"
-          mv "$tmp" authorized_keys
-          RETIRE
-            if remote root true 2>error; then exit 1; fi
-            grep -q 'Permission denied' error
-            remote spdeploy check | grep -qx restricted
-          fi
