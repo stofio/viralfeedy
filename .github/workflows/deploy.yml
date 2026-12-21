@@ -1,0 +1,26 @@
+name: SuperPoke
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: superpoke-production
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: bash
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          source ops/connect
+          [[ "$SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          remote "$SSH_USER" 'id -u; . /etc/os-release; echo "$ID $VERSION_ID"; swapon --show; ls /etc/nginx/sites-enabled; df -h /; systemctl is-active mariadb || true'

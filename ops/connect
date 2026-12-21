@@ -1,0 +1,9 @@
+set -euo pipefail
+[[ "$SSH_HOST" == 167.99.89.176 ]]
+key=$(mktemp)
+trap 'rm -f "$key"' EXIT
+printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$key"
+unset SSH_PRIVATE_KEY
+remote() {
+  ssh -F /dev/null -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$PWD/ops/known_hosts" -o ConnectTimeout=15 "$1@$SSH_HOST" "${@:2}"
+}
