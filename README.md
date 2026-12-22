@@ -1,4 +1,4 @@
-# SuperPoke
+# ViralFeedy
 
 Production runs on a dedicated Ubuntu 24.04 server at http://167.99.89.176/. The one-time provisioning workflow was retired after the root key was removed. Keep independent administrator access through a separate key or provider console. The setup script is a record of provisioning, not a routine deploy command.
 
