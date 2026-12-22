@@ -23,6 +23,6 @@ jobs:
           source ops/connect
           remote vfdeploy check | grep -qx restricted
           remote vfdeploy publish <public/index.php
-          curl --noproxy '*' --retry 4 --retry-all-errors -fsS --max-time 10 -D headers "http://$SSH_HOST/?v=$GITHUB_SHA" -o page
+          curl --noproxy '*' --retry 4 --retry-all-errors -fsS --max-time 10 -D headers "https://viralfeedy.com/?v=$GITHUB_SHA" -o page
           grep -iq '^X-Viralfeedy: ready' headers
           grep -Fq '<title>Viralfeedy</title>' page
