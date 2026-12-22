@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
-cd /srv/superpoke/public
+cd /srv/viralfeedy/public
 case "$SSH_ORIGINAL_COMMAND" in
-  check) test "$(id -un)" = spdeploy && echo restricted ;;
+  check) test "$(id -un)" = vfdeploy && echo restricted ;;
   publish)
     file=$(mktemp .page.XXXXXXXX)
     trap 'rm -f "$file"' EXIT
