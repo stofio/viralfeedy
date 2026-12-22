@@ -1,11 +1,11 @@
-name: SuperPoke
+name: Viralfeedy
 on:
   push:
     branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
-concurrency: superpoke-production
+concurrency: viralfeedy-production
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
@@ -24,5 +24,5 @@ jobs:
           remote spdeploy check | grep -qx restricted
           remote spdeploy publish <public/index.php
           curl --noproxy '*' --retry 4 --retry-all-errors -fsS --max-time 10 -D headers "http://$SSH_HOST/?v=$GITHUB_SHA" -o page
-          grep -iq '^X-SuperPoke: ready' headers
+          grep -iq '^X-Viralfeedy: ready' headers
           grep -Fq '<title>Viralfeedy</title>' page

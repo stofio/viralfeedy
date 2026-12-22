@@ -1,4 +1,4 @@
-<?php header('X-SuperPoke: ready'); ?>
+<?php header('X-Viralfeedy: ready'); ?>
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
