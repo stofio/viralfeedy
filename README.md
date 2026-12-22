@@ -1,5 +1,7 @@
 # Viralfeedy
 
+The Italian feed demo is live at [viralfeedy.com](https://viralfeedy.com/). The frontend uses fictional local content and browser storage. See the [frontend instructions](docs/frontend.md) and [project map](docs/architecture.md). Regenerate the checked-in release with `node tools/package.mjs` and run `node --test tests/*.test.mjs` before committing frontend edits.
+
 Production runs on a dedicated Ubuntu 24.04 server at https://viralfeedy.com/. The one-time provisioning workflow was retired after the root key was removed. Keep independent administrator access through a separate key or provider console. The setup script is a record of provisioning, not a routine deploy command.
 
 Push main or run Viralfeedy manually on main. The workflow uses SSH_HOST and SSH_PRIVATE_KEY with the pinned host key in ops/known_hosts. The account is fixed to vfdeploy. SSH_USER is unused. The forced command accepts only check and publish. Only public/index.php is published to /srv/viralfeedy/public after a PHP syntax check. Keep the PHP response marker and title in sync with the workflow. Roll back by reverting the page commit.
