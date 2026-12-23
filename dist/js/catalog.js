@@ -1,3 +1,4 @@
+import { curate } from './selection.js';
 // Each public data file is also the authenticated context for its supplement.
 const KEY_SLOT='vf.catalog.session';
 const publicPath='assets/catalog/accounts.json';
@@ -46,5 +47,16 @@ export async function fetchCatalog(){
       try{sessionStorage.setItem(KEY_SLOT,code)}catch{}
     }catch{forgetAccess();denied=true}
   }
-  return {items:expandRows(base,extra),full:!!extra,denied};
+  const rows=curate(expandRows(base,extra));
+  let items=rows.filter(p=>p.state==='active');
+  if(publicPath.startsWith('?asset=')){
+    const response=await fetch('?directory');
+    if(!response.ok)throw Error('Directory unavailable');
+    const directory=await response.json();
+    if(directory){
+      const allowed=new Map(directory.map(p=>[p.handle,p]));
+      items=rows.filter(p=>allowed.has(p.handle)).map(p=>({...p,...allowed.get(p.handle)}));
+    }
+  }
+  return {items,original:expandRows(base,extra),full:!!extra,denied};
 }

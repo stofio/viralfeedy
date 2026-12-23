@@ -109,3 +109,14 @@ test('full private catalog and balanced sample',{skip:!process.env.VF_LINK_FILE}
     assert.ok(!readFileSync(path,'utf8').includes(key),'Link leaked into '+path);
   }
 });
+
+import {curate} from '../dist/js/selection.js';
+test('launch selection keeps a reversible archive and a 50-profile cohort',()=>{
+  const all=curate(expandRows(base));
+  const active=all.filter(x=>x.state==='active');
+  assert.equal(active.length,72);
+  assert.equal(new Set(active.map(p=>p.niche)).size,8);
+  assert.equal(active.filter(p=>p.sample).length,50);
+  assert.equal(all.find(p=>p.handle==='cristiano').state,'archive');
+  assert.equal(all.length,base.rows.length);
+});

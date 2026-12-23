@@ -6,6 +6,7 @@ header('X-Viralfeedy: ready');
 header('Referrer-Policy: no-referrer');
 header("Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-HTML_INIT_HASH'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
 
+// BACKEND
 if (isset($_GET['asset'])) {
     // Only static content embedded at build time is served here.
     $assets = [

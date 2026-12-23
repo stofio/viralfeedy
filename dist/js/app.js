@@ -95,7 +95,7 @@ function results(){
   active.innerHTML=`<div class="summary"><strong>${count}</strong>${summary.length?' · '+esc(summary.join(' · ')):''}</div>
     ${searching||changed?action('reset','Azzera','clear'):''}
     ${feed&&links.length?action('add','Aggiungi link','plus','','add-link'):''}
-    ${page==='esplora'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 500</button>`:''}
+    ${page==='esplora'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 50</button>`:''}
     ${page==='esplora'?action('sources','Fonti e date','help','','credit-link'):''}`;
   host.className='posts '+data.layout;
   host.innerHTML=current.length?current.slice(pageNo*pageSize,(pageNo+1)*pageSize).map(p=>card(p,data)).join(''):empty(searching,page,folder!=='all',links.length);
@@ -254,7 +254,7 @@ function sources(){
     <p>Le nicchie sono classificazioni editoriali. Paese e lingua sono indicativi e non descrivono il pubblico.</p>
     <p>Follower da ${ref('https://fastsocial.co/most-followed-instagram-accounts','FastSocial Top Charts')}, rilevati dal 29 settembre al 22 dicembre 2026. Apri una scheda per vedere il valore preciso e la data. Le misure mancanti vengono omesse.</p>
     <p>Dati selezionati, uniti e riclassificati da FastSocial e ${ref('https://www.openhistorymap.org/creators/','Open History Map')} con licenza ${ref('https://creativecommons.org/licenses/by/4.0/','CC BY 4.0')}. Altri profili da Wikidata tramite ${ref('https://github.com/siddheshpanditt/InfluenceHub','InfluenceHub')} di Siddhesh Pandit (${ref('assets/catalog/InfluenceHub-LICENSE.txt','MIT')}) e da segnalazioni editoriali.</p>
-    ${full?'<p><b>Catalogo riservato</b> · Per la valutazione interna include anche riferimenti da KarpelesLab, Creatodex, Feedspot, StarNgage e altre directory. La selezione di 500 include 20 profili per nicchia. Conserva il link riservato per rientrare.</p>':''}
+    ${full?'<p><b>Catalogo riservato</b> · Per la valutazione interna include anche riferimenti da KarpelesLab, Creatodex, Feedspot, StarNgage e altre directory. La selezione pilota comprende 50 profili. Conserva il link riservato per rientrare.</p>':''}
     <p>Il mio feed contiene i link e le statistiche che inserisci in questo browser. Viralfeedy non è affiliato a Instagram.</p>
   </div>`);
 }
@@ -433,6 +433,8 @@ async function boot(){
   const catalog=await fetchCatalog();
   full=catalog.full;denied=catalog.denied;
   index=prepareCatalog(catalog.items);
+  // Retain saved profiles, notes and link associations outside discovery.
+  for(const p of prepareCatalog(catalog.original).items)if(!index.byId.has(p.id))index.byId.set(p.id,p);
   data=loadWorkspace(index.byId,full);
   refreshLinks();
   if(location.hash==='#main')history.replaceState(null,'',location.pathname+location.search);

@@ -1,4 +1,6 @@
 # Viralfeedy
+ 
+See [database rollout](database/README.md) for the optional MariaDB directory, admin, and CLI collection worker. The deployment notes below describe the original static setup.
 
 [Viralfeedy](https://viralfeedy.com/) is an Italian Instagram profile explorer. It serves a dated catalog with a separate, link-protected supplement for internal testing. Users can collect profiles, record Instagram links and add notes in their browser. See the [frontend instructions](docs/frontend.md) and [project map](docs/architecture.md). Regenerate the checked-in release with `node tools/package.mjs` and run `node --test tests/*.test.mjs` before committing frontend edits.
 

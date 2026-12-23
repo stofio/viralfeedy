@@ -45,7 +45,7 @@ export function advanced(index,f,feed,full){
       <label>Lingua indicativa${field('language','Lingua indicativa',{'':'Tutte le lingue',...pairs(index.languages,langName)},f.language)}</label>
       ${numberField('minFollowers','Follower minimi',f.minFollowers)}
       ${check('measured','Solo profili con follower rilevati',f.measured)}
-      ${full?check('sample','Solo la selezione di 500 profili',f.sample):''}
+      ${full?check('sample','Solo la selezione di 50 profili',f.sample):''}
       <p class="muted">Il paese e la lingua sono indicativi. I follower si riferiscono alla data riportata in ogni scheda.</p>`}
     <div class="btns"><button type="button" class="secondary" data-action="clear-extra">Azzera</button><button class="primary">Applica filtri</button></div></form>`;
 }

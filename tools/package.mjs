@@ -40,7 +40,7 @@ assert.ok(!css.includes('../assets/'));
 const styleUrl = add('site.css',Buffer.from(css));
 
 // Link the six ES modules in dependency order. New imports must be listed here.
-const order = ['catalog','icons','model','store','views','app'];
+const order = ['selection','catalog','icons','model','store','views','app'];
 const files = order.map((name,index) => {
   const source = read('js/'+name+'.js');
   for(const match of source.matchAll(/^import .* from '\.\/(\w+)\.js';$/gm)){
@@ -59,7 +59,8 @@ const html=base
 assert.ok(html.includes('<title>Viralfeedy</title>') && !html.includes('assets/'));
 const init=html.match(/<script>(.*?)<\/script>/s)[1];
 const template = readFileSync('tools/entry.php.in','utf8').replace('HTML_INIT_HASH',createHash('sha256').update(init).digest('base64'));
-const php = template.replace('    // ASSETS',()=>entries.sort().join('\n')).replace('<!-- HTML -->',()=>html);
+const backend=['backend','worker','routes'].map(n=>readFileSync('server/'+n+'.php','utf8').replace('<?php','').replace('declare(strict_types=1);','')).join('\n');
+const php = template.replace('// BACKEND',()=>backend).replace('    // ASSETS',()=>entries.sort().join('\n')).replace('<!-- HTML -->',()=>html);
 mkdirSync('public',{recursive:true});
 writeFileSync('public/index.php',php.trimEnd()+'\n');
 console.log(`${urls.size} assets · ${Buffer.byteLength(html)} bytes HTML · ${gzipSync(css).length} bytes CSS · ${gzipSync(js).length} bytes JS (gzip)`);

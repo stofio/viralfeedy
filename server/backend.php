@@ -1,0 +1,132 @@
+<?php
+declare(strict_types=1);
+
+function vfDb(): PDO {
+    $db=new PDO(getenv('VF_DSN') ?: 'mysql:unix_socket=/run/mysqld/mysqld.sock;dbname=viralfeedy;charset=utf8mb4',
+        getenv('VF_USER') ?: 'viralfeedy', getenv('VF_PASS') ?: throw new RuntimeException('Configure VF_PASS'),
+        [PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    $db->exec("SET time_zone='+00:00'");
+    return $db;
+}
+function vfQuery(PDO $db,string $sql,array $args=[]): PDOStatement {
+    $s=$db->prepare($sql);
+    $s->execute($args);
+    return $s;
+}
+// Fetch a narrow page first. Fetch captions and cover URLs only for those IDs.
+function vfFeed(PDO $db,string $sort,?int $niche,?string $format,?array $cursor): array {
+    $key=['latest'=>'published','views'=>'views','likes'=>'likes','trending'=>'score'][$sort]??throw new InvalidArgumentException();
+    $where="visible=1 AND $key IS NOT NULL";
+    $args=[];
+    foreach(['niche'=>$niche,'format'=>$format] as $k=>$v){
+        if($v!==null){$where.=" AND $k=?";$args[]=$v;}
+    }
+    if($cursor){
+        $where.=" AND ($key < ? OR ($key=? AND id<?))";
+        array_push($args,$cursor[0],$cursor[0],$cursor[1]);
+    }
+    return vfQuery($db,"SELECT p.*,a.handle,c.permalink,c.thumbnail,c.caption FROM
+      (SELECT id FROM vf_post WHERE $where ORDER BY $key DESC,id DESC LIMIT 24) page
+      JOIN vf_post p ON p.id=page.id JOIN vf_account a ON a.id=p.account
+      JOIN vf_content c ON c.post=p.id ORDER BY p.$key DESC,p.id DESC",$args)->fetchAll();
+}
+function vfAction(PDO $db,string $action,array $ids,int $niche):void {
+    $db->beginTransaction();
+    try {
+        $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE');
+        if(in_array($action,['Pausa','Riprendi'],true)){
+            vfQuery($db,'UPDATE vf_control SET paused=? WHERE id=1',[(int)($action==='Pausa')]);
+            vfQuery($db,'INSERT INTO vf_event(action) VALUES(?)',[$action]);
+        }else{
+            if(!$ids || count($ids)>100)throw new DomainException('Seleziona da 1 a 100 profili.');
+            foreach($ids as $id){
+                $row=vfQuery($db,'SELECT * FROM vf_account WHERE id=? FOR UPDATE',[$id])->fetch();
+                if(!$row)throw new DomainException('Profilo assente');
+                if(in_array($action,['Attiva','Archivia','Revisione'],true)){
+                    $state=['Attiva'=>'active','Archivia'=>'archive','Revisione'=>'review'][$action];
+                    $target=$niche ?: $row['niche'];
+                    if($state==='active' && (!$target || !$row['is_public']))throw new DomainException('Serve una nicchia e una fonte pubblica autorizzata.');
+                    vfQuery($db,"UPDATE vf_account SET state=?,niche=?,reason='Scelta admin' WHERE id=?",[$state,$target,$id]);
+                    vfQuery($db,'UPDATE vf_post SET visible=?,niche=COALESCE(?,niche) WHERE account=?',[(int)($state==='active'),$target,$id]);
+                    if($state!=='active')vfQuery($db,'DELETE FROM vf_monitor WHERE account=?',[$id]);
+                }elseif($action==='Rimuovi'){
+                    vfQuery($db,'DELETE FROM vf_monitor WHERE account=?',[$id]);
+                }elseif(in_array($action,['6','24','48','168','Aggiorna'],true)){
+                    if($row['state']!=='active')throw new DomainException('Seleziona solo profili attivi.');
+                    vfQuery($db,"INSERT INTO vf_monitor(account,hours,due) VALUES(?,?,NOW()) ON DUPLICATE KEY UPDATE ".
+                        ($action==='Aggiorna'?'due=IF(lease IS NULL,NOW(),due),attempts=0':'hours=VALUES(hours)'),[$id,(int)$action ?:48]);
+                }else throw new DomainException('Azione sconosciuta');
+                vfQuery($db,'INSERT INTO vf_event(action,account,detail) VALUES(?,?,?)',[$action,$id,$row['state'].' / '.$row['niche'].' → '.($niche?:'–')]);
+            }
+            if($db->query('SELECT COUNT(*) FROM vf_monitor')->fetchColumn()>50)throw new DomainException('Limite pilota di 50 profili superato.');
+        }
+        $db->commit();
+    }catch(Throwable $e){$db->rollBack();throw $e;}
+}
+function vfHtml($s):string{return htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
+function vfAdmin(PDO $db):void {
+    session_name('vfadmin');
+    if(!session_start(['cookie_secure'=>true,'cookie_httponly'=>true,'cookie_samesite'=>'Strict','use_strict_mode'=>1]))throw new RuntimeException();
+    $token=$_SESSION['csrf']??=bin2hex(random_bytes(24));
+    $message='';
+    if($_SERVER['REQUEST_METHOD']==='POST'){
+        if(!hash_equals($token,(string)($_POST['csrf']??''))){http_response_code(403);exit;}
+        try{
+            vfAction($db,(string)$_POST['do'],array_map('intval',$_POST['ids']??[]),(int)($_POST['target']??0));
+            header('Location: ?admin&'.http_build_query(array_diff_key($_GET,['admin'=>1])),true,303);exit;
+        }catch(DomainException $e){$message=$e->getMessage();}
+    }
+    $control=$db->query('SELECT * FROM vf_control')->fetch();
+    $niches=$db->query('SELECT id,label FROM vf_niche')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $counts=$db->query('SELECT state,COUNT(*) FROM vf_account GROUP BY state')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $stats=$db->query('SELECT COUNT(*) monitored,COUNT(last_ok) synced,COUNT(error) errors,SUM(due<=NOW()) waiting FROM vf_monitor')->fetch();
+    $posts=$db->query('SELECT COUNT(*) FROM vf_post')->fetchColumn();
+    $nonce=base64_encode(random_bytes(18));
+    header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    echo '<!doctype html><html lang="it"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Viralfeedy · Admin</title><style nonce="'.$nonce.'">
+    *{box-sizing:border-box}body{margin:auto;max-width:1320px;padding:3vw;background:#f5f7f8;color:#172b32;font:14px/1.55 system-ui}
+    header,nav,section,form{display:flex;gap:10px;flex-wrap:wrap;align-items:center}header{justify-content:space-between}
+    article,main{background:white;border:1px solid #dee6e8;border-radius:16px;padding:18px;margin:9px 0}
+    article{flex:1 0 130px}strong{display:block;font-size:27px}small{color:#57707a}a{color:#08624f;text-decoration:none}
+    button,select,input,nav a{padding:9px 12px;border:1px solid #dce4e7;border-radius:8px;background:white;color:inherit;font:inherit}
+    button,select{cursor:pointer}button:hover,nav a:hover,.on{background:#133932;color:white}b{color:#00765c}
+    div{overflow:auto;width:100%}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}td,th{padding:12px;border-bottom:1px solid #ecedef}
+    th{color:#597078;font-size:12px}input[type=checkbox]{accent-color:#008765;width:17px;height:17px}</style>
+    <header><h2>viralfeedy <b> / Admin</b></h2><a href="/">Apri sito ↗</a></header><section>';
+    foreach(['Attivi'=>$counts['active']??0,'Monitorati'=>$stats['monitored'].' / 50','Sincronizzati'=>$stats['synced'],'Post'=>$posts,'In scadenza'=>$stats['waiting']??0,'Errori'=>$stats['errors']] as $k=>$v)
+        echo "<article><small>$k</small><strong>$v</strong></article>";
+    echo '</section><main><form method=post><input type=hidden name=csrf value="'.$token.'"><b>Worker · '.($control['paused']?'In pausa':'Abilitato').'</b> Ultimo segnale UTC '.vfHtml($control['heartbeat']??'mai').' · Quota Meta '.vfHtml(isset($control['quota'])?$control['quota'].'%':'non rilevata').' <button name=do>'.($control['paused']?'Riprendi':'Pausa').'</button></form></main><nav>';
+    $tab=$_GET['tab']??'pilot';
+    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro'] as $k=>$label)
+        echo '<a class="'.($tab===$k?'on':'').'" href="?admin&tab='.$k.'">'.$label.' '.($counts[$k]??'').'</a>';
+    echo '</nav><main><b>'.vfHtml($message).'</b>';
+    if($tab==='logs'||$tab==='posts'){
+        $sql=$tab==='logs'?'SELECT created,handle,action,detail FROM vf_event LEFT JOIN vf_account ON account=vf_account.id ORDER BY vf_event.id DESC LIMIT 100':'SELECT published,handle,format,likes,views,comments,score FROM vf_post JOIN vf_account ON account=vf_account.id ORDER BY published DESC LIMIT 100';
+        echo '<h3>Ultimi 100 · UTC</h3>';
+        foreach($db->query($sql) as $r)echo '<p>'.vfHtml(implode(' · ',array_map(fn($x)=>$x??'–',$r))).'</p>';
+        return;
+    }
+    $cond=match($tab){'pilot'=>'pilot IS NOT NULL','queue'=>'m.account IS NOT NULL','archive'=>"state='archive'",'review'=>"state='review'",default=>"state='active'"};
+    $args=[];$q=trim((string)($_GET['q']??''));$n=(int)($_GET['n']??0);
+    if($q!==''){$cond.=' AND (handle LIKE ? OR name LIKE ?)';$args[]='%'.$q.'%';$args[]='%'.$q.'%';}
+    if($n){$cond.=' AND niche=?';$args[]=$n;}
+    $page=max(0,min(5000,(int)($_GET['p']??0)));
+    $order=match($tab){'pilot'=>'pilot','queue'=>'due',default=>'handle'};
+    $rows=vfQuery($db,"SELECT a.*,m.* FROM vf_account a LEFT JOIN vf_monitor m ON a.id=m.account WHERE $cond ORDER BY $order,a.id LIMIT 51 OFFSET ".($page*50),$args)->fetchAll();
+    echo '<form><input type=hidden name=admin><input type=hidden name=tab value="'.vfHtml($tab).'"><input name=q placeholder="Nome o username" value="'.vfHtml($q).'"><select name=n><option value=0>Tutte le nicchie</option>';
+    foreach($niches as $i=>$s)echo '<option value="'.$i.'" '.($n===$i?'selected':'').'>'.vfHtml($s).'</option>';
+    echo '</select><button>Cerca</button></form><hr><form method=post><input type=hidden name=csrf value="'.$token.'"><select name=target><option value=0>Mantieni nicchia</option>';
+    foreach($niches as $i=>$s)echo '<option value="'.$i.'">'.vfHtml($s).'</option>';
+    echo '</select><select name=do required><option value="">Azione sui selezionati</option>';
+    foreach(['Attiva','Revisione','Archivia','6','24','48','168','Aggiorna','Rimuovi'] as $v)
+        echo '<option value="'.$v.'">'.(is_numeric($v)?"Monitora ogni $v h":($v==='Rimuovi'?'Sospendi monitoraggio':$v)).'</option>';
+    echo '</select><button class=on>Applica</button><div><table><tr><th></th><th>Profilo</th><th>Nicchia</th><th>Stato</th><th>Frequenza</th><th>Ultimo / prossimo UTC</th><th>Errore</th></tr>';
+    foreach(array_slice($rows,0,50) as $r){
+        $h=vfHtml($r['handle']);
+        echo '<tr><td><input type=checkbox name="ids[]" aria-label="'.$h.'" value="'.$r['id'].'"></td><td><a target=_blank rel=noopener href="https://www.instagram.com/'.$h.'/">@'.$h.'</a><br><small>'.vfHtml($r['country'].' '.$r['name']).'</small></td><td>'.vfHtml($niches[$r['niche']]??$r['source_topic']).'<br><small>'.vfHtml($r['subtopic']).'</small></td><td>'.vfHtml($r['state']).'<br><small>'.($r['is_public']?vfHtml($r['reason']):'Fonte riservata').'</small></td><td>'.($r['hours']?$r['hours'].' h':'–').'</td><td>'.($r['last_ok']??'–').'<br>'.($r['due']??'–').'</td><td>'.vfHtml($r['error']).'</td></tr>';
+    }
+    echo '</table></div></form>';
+    foreach([-1=>'← Indietro',1=>'Avanti →'] as $i=>$s)if($i<0?$page>0:count($rows)>50)
+        echo '<a href="?'.vfHtml(http_build_query(['p'=>$page+$i]+$_GET)).'">'.$s.'</a> ';
+    echo '</main></html>';
+}
