@@ -1,6 +1,8 @@
 <?php
 // Disposable seeded database only.
 require 'server/backend.php';
+require 'server/manual.php';
+require 'server/meta.php';
 require 'server/worker.php';
 $db=vfDb();
 if($db->query('SELECT DATABASE()')->fetchColumn()!=='vf_test')exit(2);

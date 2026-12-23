@@ -7,13 +7,31 @@ import { filterBar, card, collectionBar, empty, settings, detail, action, contro
 const $ = (sel, root=document) => root.querySelector(sel);
 const $$ = (sel, root=document) => [...root.querySelectorAll(sel)];
 const dialog = $('#dialog'), query = $('#query'), popup = $('#popup'), toast = $('#toast');
-const names={esplora:'Esplora',feed:'Il mio feed',collezione:'Collezione',impostazioni:'Impostazioni'};
+const names={account:'Account',esplora:'Esplora',feed:'Il mio feed',collezione:'Collezione',impostazioni:'Impostazioni'};
 const mobile=matchMedia('(max-width: 760px)');
-const pageSize=24, applied={esplora:defaultFilters,feed:feedDefaults};
+const pageSize=24, applied={account:defaultFilters,esplora:{...feedDefaults,sort:"recent"},feed:feedDefaults};
 let page,current=[],folder='all',filters={...defaultFilters},draft={...filters},folded=mobile.matches;
 let focusPost=null,noticeTimer,opener,popupButton,lastFocus,pageNo=0;
 let index,data,full,denied,links,linkMap;
-const findPost=id=>index.byId.get(id)??linkMap.get(id);
+const discoveries=new Map();
+let feedUnavailable=false;
+const findPost=id=>index.byId.get(id)??discoveries.get(id)??linkMap.get(id);
+async function loadDiscovery(){
+  if(!location.protocol.startsWith('http'))return;
+  try{
+    const res=await fetch('?posts');
+    if(!res.ok)throw Error();
+    for(const row of await res.json()){
+      try{
+        const record=linkRecord(row,index.byId);
+        const src=/^https:\/\/[a-z0-9.-]+\.(cdninstagram\.com|fbcdn\.net)\//i.test(row.thumbnail)?row.thumbnail:'';
+        const post=combineLink(record,index.byId.get(record.handle));
+        discoveries.set(post.id,{...post,format:row.format,type:row.format==='reel'?'reel':row.format,score:row.score==null?null:Number(row.score),thumbnail:src,discovered:true});
+      }catch{}
+    }
+  }catch{feedUnavailable=true}
+}
+
 function refreshLinks(){
   links=data.links.map(post=>combineLink(post,index.byId.get(post.handle)));
   linkMap=new Map(links.map(post=>[post.id,post]));
@@ -45,9 +63,9 @@ function shell() {
   $('#workspace-mode').textContent=full?'Catalogo riservato':'In questo browser';
   $('#saved-count').textContent=data.saved.length;
   $('#saved-count').hidden=!data.saved.length;
-  $('#subtitle').textContent=page==='esplora'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
+  $('#subtitle').textContent=page==='esplora'?fmt(discoveries.size)+' post · '+index.niches.length+' nicchie':page==='account'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
     page==='feed'?'Reel e post aggiunti su questo dispositivo':page==='collezione'?'Profili e contenuti salvati':'';
-  query.placeholder=page==='feed'?'Cerca account o descrizione':'Cerca @account, nome o nicchia';
+  query.placeholder=(page==='feed'||page==='esplora')?'Cerca account o descrizione':'Cerca @account, nome o nicchia';
   query.setAttribute('aria-label',query.placeholder);
   $('#sidebar [data-action="theme"]').setAttribute('aria-pressed',data.dark);
   const sidebarButton=$('[data-action="sidebar"]');
@@ -66,7 +84,7 @@ function shell() {
 }
 
 function renderBar(){
-  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed');
+  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed'||page==='esplora',page==='esplora');
 }
 function results(){
   const host=$('#results'),active=$('#active'),end=$('#end');
@@ -75,14 +93,14 @@ function results(){
     host.className='';host.innerHTML=settings(data,index,full);
     end.innerHTML='';$('#status').textContent='';return;
   }
-  const collection=page==='collezione',feed=page==='feed';
+  const collection=page==='collezione',discover=page==='esplora',feed=page==='feed'||discover;
   const members=collection?(activeFolder()?.ids??data.saved):null;
-  const pool=collection?members.map(findPost).filter(Boolean):feed?links:index.items;
+  const pool=collection?members.map(findPost).filter(Boolean):discover?[...discoveries.values()]:feed?links:index.items;
   current=filterItems(pool,filters,query.value,data.saved,members);
-  const searching=!!query.value.trim(),changed=!collection&&custom(filters,feed?feedDefaults:defaultFilters);
+  const searching=!!query.value.trim(),changed=!collection&&custom(filters,discover?{...feedDefaults,sort:'recent'}:feed?feedDefaults:defaultFilters);
   const f=filters;
   const summary=collection?[]:[f.niche,f.sub,nation(f.country),langName(f.language),
-    f.type==='reel'?'Reel':f.type==='post'?'Post':'',f.days!=='0'?periods[f.days]:'',
+    f.type==='reel'?'Reel':f.type==='post'?'Post':f.type==='carousel'?'Caroselli':f.type==='image'?'Immagini':'',f.days!=='0'?periods[f.days]:'',
     f.kind==='org'?'Organizzazioni':f.kind==='people'?'Persone e creator':'',
     f.minFollowers!==''?'≥ '+fmt(f.minFollowers)+' follower':f.measured?'Follower rilevati':'',
     f.minViews!==''?'≥ '+fmt(f.minViews)+' visualizzazioni':'',
@@ -94,11 +112,11 @@ function results(){
   active.hidden=false;
   active.innerHTML=`<div class="summary"><strong>${count}</strong>${summary.length?' · '+esc(summary.join(' · ')):''}</div>
     ${searching||changed?action('reset','Azzera','clear'):''}
-    ${feed&&links.length?action('add','Aggiungi link','plus','','add-link'):''}
-    ${page==='esplora'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 50</button>`:''}
+    ${page==='feed'&&links.length?action('add','Aggiungi link','plus','','add-link'):''}
+    ${page==='account'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 50</button>`:''}
     ${page==='esplora'?action('sources','Fonti e date','help','','credit-link'):''}`;
   host.className='posts '+data.layout;
-  host.innerHTML=current.length?current.slice(pageNo*pageSize,(pageNo+1)*pageSize).map(p=>card(p,data)).join(''):empty(searching,page,folder!=='all',links.length);
+  host.innerHTML=current.length?current.slice(pageNo*pageSize,(pageNo+1)*pageSize).map(p=>card(p,data)).join(''):discover&&!discoveries.size?'<div class="empty"><h2>'+(feedUnavailable?'Feed non disponibile':'Ancora nessun post')+'</h2><p>'+(feedUnavailable?'Ricarica per riprovare.':'I post appariranno dopo la prima raccolta.')+'</p><a class="primary" href="#account">Esplora gli account</a></div>':empty(searching,page,folder!=='all',links.length);
   end.innerHTML=pages>1?`<form id="page-form">
     <button type="button" class="icon-btn secondary" data-action="page-prev" aria-label="Pagina precedente" ${pageNo?'':'disabled'}>${icon('prev')}</button>
     <label>Pagina <input type="number" name="page" min="1" max="${pages}" inputmode="numeric" value="${pageNo+1}" required> di ${fmt(pages)}</label>
@@ -143,7 +161,7 @@ function applyFilters() {
 function reset() {
   query.value='';
   pageNo=0;
-  if (applied[page]) filters=applied[page]={...(page==='feed'?feedDefaults:defaultFilters)};
+  if (applied[page]) filters=applied[page]={...(page==='esplora'?{...feedDefaults,sort:'recent'}:page==='feed'?feedDefaults:defaultFilters)};
   draft={...filters};
   render();
 }
@@ -190,7 +208,7 @@ function more(btn,id) {
   popupButton=btn;
   btn.setAttribute('aria-expanded','true');
   popup.innerHTML=action('organize','Organizza in raccolte','folder',id)+action('note',data.notes[id]?'Modifica nota':'Aggiungi nota','edit',id)
-    +action('copy','Copia link','copy',id)+(findPost(id).type==='account'?action('add','Aggiungi al feed','plus',id):action('edit-link','Modifica link','edit',id)+action('delete-link','Elimina dal feed','trash',id));
+    +action('copy','Copia link','copy',id)+(findPost(id).discovered?'':findPost(id).type==='account'?action('add','Aggiungi al feed','plus',id):action('edit-link','Modifica link','edit',id)+action('delete-link','Elimina dal feed','trash',id));
   popup.hidden=false;
   const b=btn.getBoundingClientRect();
   const w=popup.offsetWidth, h=popup.offsetHeight;
@@ -270,7 +288,7 @@ function setLayout(layout) {
 }
 function setFormat(value) {
   readDraft();
-  if(page==='feed')draft.type=value;
+  if(page==='feed'||page==='esplora')draft.type=value;
   else draft.country=value;
   applyFilters();
 }
@@ -288,7 +306,7 @@ const actions={
   'change-layout':()=>setLayout(data.layout==='list'?'grid':'list'),
   fold:()=>{folded=!folded;draft={...filters};renderBar();results()},
   format:(_,btn)=>setFormat(btn.dataset.value),
-  advanced:()=>{readDraft();show('Altri filtri',advanced(index,draft,page==='feed',full))},
+  advanced:()=>{readDraft();show('Altri filtri',advanced(index,draft,page==='feed'||page==='esplora',full))},
   'clear-extra':()=>{for(const field of $$('#advanced input, #advanced select')){if(field.type==='checkbox')field.checked=false;else field.value=''}},
   reset,clear:()=>{query.value='';pageNo=0;shell();results();query.focus()},
   save,organize,account,help,sources,copy:copyLink, note:editNote,
@@ -297,7 +315,7 @@ const actions={
   'page-prev':()=>selectPage(Math.max(0,pageNo-1)), 'page-next':()=>selectPage(pageNo+1),
   related:id=>{
     const p=findPost(id);
-    applied.esplora={...defaultFilters,niche:p.niche,sub:p.sub};
+    applied.esplora={...feedDefaults,sort:'recent',niche:p.niche,sub:p.sub};
     go('esplora');
   },
   add:id=>show('Aggiungi al feed',linkForm(findPost(id))),
@@ -308,7 +326,7 @@ const actions={
     removeItem(data,id);delete data.notes[id];refreshLinks();store();dialog.close();render();notify('Link eliminato');
   },
   leave:()=>{forgetAccess();location.replace(location.pathname+location.search+'#esplora');location.reload()},
-  home:()=>{applied.esplora=defaultFilters;go('esplora')},
+  home:()=>{applied.account=defaultFilters;go('account')},
   sample:()=>{draft={...filters,sample:!filters.sample};applyFilters()},
   folder:(_,btn)=>{folder=btn.dataset.key;pageNo=0;query.value='';render()},
   'new-folder':()=>editFolder(), 'edit-folder':()=>editFolder(true),
@@ -435,7 +453,8 @@ async function boot(){
   index=prepareCatalog(catalog.items);
   // Retain saved profiles, notes and link associations outside discovery.
   for(const p of prepareCatalog(catalog.original).items)if(!index.byId.has(p.id))index.byId.set(p.id,p);
-  data=loadWorkspace(index.byId,full);
+  await loadDiscovery();
+  data=loadWorkspace(new Map([...index.byId,...discoveries]),full);
   refreshLinks();
   if(location.hash==='#main')history.replaceState(null,'',location.pathname+location.search);
   route();
@@ -445,3 +464,5 @@ boot().catch(()=>{
   data=null;
   $('#results').innerHTML='<div class="empty"><h2>Impossibile caricare i profili</h2><p>Controlla la connessione e riprova.</p>'+action('retry','Ricarica','','','primary')+'</div>';
 });
+
+document.addEventListener('error',e=>{if(e.target.matches?.('.vf-cover img'))e.target.remove()},true);

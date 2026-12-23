@@ -5,7 +5,7 @@ export const defaultFilters=Object.freeze({
 export const feedDefaults=Object.freeze({...defaultFilters,sort:'added'});
 export const periods={0:'Sempre',1:'Ultime 24 ore',7:'Ultimi 7 giorni',30:'Ultimi 30 giorni',90:'Ultimi 90 giorni'};
 export const sortNames={featured:'In evidenza',followers:'Più follower',name:'Nome A–Z',date:'Ultime rilevazioni'};
-export const postSort={added:'Ultimi aggiunti',recent:'Più recenti',views:'Visualizzazioni',likes:'Mi piace',comments:'Commenti'};
+export const postSort={score:'Viralità',added:'Ultimi aggiunti',recent:'Più recenti',views:'Visualizzazioni',likes:'Mi piace',comments:'Commenti'};
 export const fmt=new Intl.NumberFormat('it-IT',{useGrouping:'always'}).format;
 const dateFormat=new Intl.DateTimeFormat('it-IT',{day:'numeric',month:'short',year:'numeric'});
 export const showDate=stamp=>stamp?dateFormat.format(new Date(stamp+'T12:00:00')):'';
@@ -63,7 +63,7 @@ export function filterItems(items,f,term,saved,collection=null,now=Date.now()){
   else if(f.sort==='date'||f.sort==='recent'){
     const key=f.sort==='date'?'date':'published';
     result.sort((a,b)=>(b[key]||'').localeCompare(a[key]||''));
-  }else if(['followers','views','likes','comments'].includes(f.sort))result.sort((a,b)=>(b[f.sort]??-1)-(a[f.sort]??-1));
+  }else if(['followers','views','likes','comments','score'].includes(f.sort))result.sort((a,b)=>(b[f.sort]??-1)-(a[f.sort]??-1));
   else if(f.sample)result.sort((a,b)=>a.sample-b.sample);
   else if(text&&f.sort==='featured'){
     const rank=p=>p.handle===text?0:p.handle.startsWith(text)?1:2;

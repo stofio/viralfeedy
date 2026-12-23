@@ -14,8 +14,8 @@ function check(name,label,on){
   return `<label class="check"><input type="checkbox" name="${name}" ${on?'checked':''}><span>${esc(label)}</span></label>`;
 }
 export const subs=(index,f)=>({'':'Sottonicchia',...pairs([...index.topics.keys()].filter(x=>!f.niche||index.topics.get(x)===f.niche).sort((a,b)=>a.localeCompare(b,'it')))});
-export function filterBar(index,f,folded,feed){
-  const formats=feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
+export function filterBar(index,f,folded,feed,discover=false){
+  const formats=discover?[['','grid','Tutti'],['reel','reel','Reel'],['carousel','layers','Caroselli'],['image','photo','Immagini']]:feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
   const value=feed?f.type:f.country;
   const countries={'':'Tutti i paesi',...pairs(index.regions,nation)};
   return `<form id="filters" class="filters${folded?' folded':''}${feed?' feed-filter':''}">
@@ -27,7 +27,7 @@ export function filterBar(index,f,folded,feed){
       ${field('niche','Nicchia',{'':'Nicchia',...pairs(index.niches)},f.niche,'layers')}
       ${feed?field('days','Periodo',periods,f.days,'calendar'):field('country','Paese associato',countries,f.country,'pin')}
       ${field('sub','Sottonicchia',subs(index,f),f.sub,'branch')}
-      ${field('sort','Ordina per',feed?postSort:sortNames,f.sort,'sort')}
+      ${field('sort','Ordina per',discover?{recent:'Più recenti',score:'Viralità',views:'Visualizzazioni',likes:'Mi piace',comments:'Commenti'}:feed?postSort:sortNames,f.sort,'sort')}
     </div>
     <div class="filter-end">
       ${check('hide','Nascondi salvati',f.hide)}
@@ -62,7 +62,7 @@ export function monogram(p){
 function identity(p){
   return `${monogram(p)}<span class="who"><strong dir="auto">${esc(p.name||'@'+p.handle)}</strong><small>${p.name?'@'+esc(p.handle):'Instagram'}</small></span>`;
 }
-const postLabel=p=>p.type==='reel'?'Reel':'Post';
+const postLabel=p=>p.format==='carousel'?'Carosello':p.format==='image'?'Immagine':p.format==='video'?'Video':p.type==='reel'?'Reel':'Post';
 function formatStats(p){
   return [['play','Visualizzazioni',p.views],['heart','Mi piace',p.likes],['comment','Commenti',p.comments]].filter(a=>a[2]!=null);
 }
@@ -71,6 +71,7 @@ export function card(p,data){
   const tag=account?p.niche:postLabel(p)+' · '+p.niche;
   const secondary=account?p.sub:p.caption||p.sub;
   return `<article class="card" data-item="${id}" aria-label="${account?'Profilo':postLabel(p)} di @${p.handle}">
+    ${p.discovered?`<button class="vf-cover" type="button" data-action="detail" data-id="${id}" aria-label="Apri ${postLabel(p)} di @${p.handle}"><span>${icon('instagram',28)} @${esc(p.handle)}</span>${p.thumbnail?`<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(p.thumbnail)}" alt="">`:''}<b>${postLabel(p)}</b>${p.score!=null?`<em title="Rispetto alla mediana dei post precedenti dello stesso formato">${p.score.toLocaleString('it-IT',{maximumFractionDigits:2})}×</em>`:''}</button>`:''}
     <button type="button" class="profile" data-action="detail" data-id="${id}" aria-label="Apri scheda di @${p.handle}">${identity(p)}</button>
     ${saveButton(p.id,data.saved.includes(p.id))}
     <button type="button" class="topic" data-action="${account?'related':'detail'}" data-id="${id}" title="${esc(tag+' · '+secondary)}">
@@ -115,13 +116,14 @@ export function detail(p,data,position,total){
     if(p.kind!=='c')rows.push(['user','Tipo',p.kind==='o'?'Organizzazione':'Persona']);
   }else{
     if(p.published)rows.push(['calendar','Pubblicazione',showDate(p.published)]);
+    if(p.score!=null)rows.push(['layers','Viralità',p.score.toFixed(2)+'×']);
     rows.push(...formatStats(p).map(([pic,name,v])=>[pic,name,fmt(v)]));
   }
   return `<div class="detail-body">
     <h2 id="dialog-title">${identity(p)}</h2>
     ${account?'':`<p class="post-text"><b>${postLabel(p)}</b> ${esc(p.caption)}</p>`}
     <dl class="numbers">${rows.map(([pic,name,v])=>`<div><dt>${icon(pic,17)}${name}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-    <div class="outlinks">${account?external(profileURL(p),'Profilo Instagram','instagram','primary')+external(profileURL(p)+'reels/','Reel','reel','secondary'):external(p.url,'Apri su Instagram','instagram','primary')+action('edit-link','Modifica','edit',p.id,'secondary')}</div>
+    <div class="outlinks">${account?external(profileURL(p),'Profilo Instagram','instagram','primary')+external(profileURL(p)+'reels/','Reel','reel','secondary'):external(p.url,'Apri su Instagram','instagram','primary')+(p.discovered?'':action('edit-link','Modifica','edit',p.id,'secondary'))}</div>
     <div class="detail-actions">
     ${action('save',saved?'Salvato':'Salva','bookmark',p.id,saved?'secondary marked':'secondary')}
     ${control('organize','Organizza in raccolte','folder',p.id,'secondary')}

@@ -199,3 +199,13 @@ select{width:100%;height:100%;border:none;appearance:none;background:transparent
   .feed-filter .formats button{font-size:.78rem}
   .filters.feed-filter .formats .icon{display:none}
 }
+.vf-cover{position:relative;overflow:hidden;isolation:isolate;aspect-ratio:4/5;grid-column:1/-1;width:100%;border-radius:12px;margin:0 0 14px;background:#172631;color:#e2f7ef}
+.vf-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .24s}
+.vf-cover:hover img{transform:scale(1.025)}
+.vf-cover b,.vf-cover em{position:absolute;top:10px;background:#101922dd;color:white;padding:6px 9px;border-radius:7px;font-size:.76rem;left:10px}
+.vf-cover em{left:auto;right:10px;background:var(--mint);color:#102a24;font-style:normal;font-weight:750}
+.vf-cover span{display:grid;gap:10px;justify-items:center;overflow-wrap:anywhere;max-width:90%}
+.list .vf-cover{display:none}
+.formats:has([data-value="carousel"]){display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.filters .formats:has([data-value="carousel"]) button{width:auto;height:34px;padding:0 9px;flex-direction:row;font-size:.76rem}
+@media(max-width:760px){.filters .formats:has([data-value="carousel"]){display:flex;flex-wrap:wrap}.filters .formats:has([data-value="carousel"]) .icon{display:none}}

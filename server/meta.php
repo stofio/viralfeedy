@@ -26,14 +26,14 @@ function vfVault(?array $write=null):array {
     if($plain===false)throw new RuntimeException();
     return json_decode($plain,true,32,JSON_THROW_ON_ERROR);
 }
-function vfGraph(string $path,array $query,string $bearer=''):array {
+function vfRequest(string $path,array $query,string $bearer,array &$headersOut):array {
     $url='https://graph.facebook.com/'.VF_GRAPH.'/'.$path.'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
     $headers=['Accept: application/json'];
     if($bearer!=='')$headers[]='Authorization: Bearer '.$bearer;
     $ctx=stream_context_create(['http'=>['header'=>$headers,'timeout'=>12,'ignore_errors'=>true,'follow_location'=>0]]);
     $stream=@fopen($url,'rb',false,$ctx);
     if(!$stream)throw new RuntimeException('Connessione Meta non disponibile');
-    $meta=stream_get_meta_data($stream);
+    $meta=stream_get_meta_data($stream);$headersOut=$meta['wrapper_data'];
     $body=json_decode(stream_get_contents($stream,4000000),true,64,JSON_BIGINT_AS_STRING);
     fclose($stream);
     $quota=null;
@@ -231,7 +231,7 @@ function vfMetaPage(string $csrf,string $nonce):void{
                 $link=$m['permalink']??'';
                 $cover=!empty($m['thumbnail_url'])||(($m['media_type']??'')!=='VIDEO'&&!empty($m['media_url']));
                 echo '<tr>';
-                foreach([$m['media_product_type']??$m['media_type']??'—',substr($m['timestamp']??'',0,10),$m['like_count']??'—',$m['comments_count']??'—',$m['view_count']??'—',$cover?'Sì':'—'] as $v)echo '<td>'.vfHtml($v).'</td>';
+                foreach([($m['media_product_type']??'')==='REELS'?'REEL':($m['media_type']??'—'),substr($m['timestamp']??'',0,10),$m['like_count']??'—',$m['comments_count']??'—',$m['view_count']??'—',$cover?'Sì':'—'] as $v)echo '<td>'.vfHtml($v).'</td>';
                 echo '<td>'.(preg_match('~^https://(www\\.)?instagram\\.com/~i',$link)?'<a rel="noopener" target="_blank" href="'.vfHtml($link).'">Apri ↗</a>':'—').'</td></tr>';
             }
             echo '</table></div><p>— indica un dato non restituito da Meta.</p>';
