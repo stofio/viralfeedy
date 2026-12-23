@@ -15,10 +15,13 @@ const bySuffix=suffix=>[...files].find(([k])=>k.endsWith(suffix))[1].body.toStri
 test('deployment checks and static asset allowlist',()=>{
   assert.ok(php.includes("header('X-Viralfeedy: ready')"));
   assert.ok(page.includes('<title>Viralfeedy</title>'));
-  assert.ok(!page.includes('http://')&&!page.includes('https://'));
+  assert.ok(page.includes('fastsocial.co/most-followed-instagram-accounts'));
+  assert.ok(!/<(?:img|script|link) [^>]*(?:href|src)="https?:/.test(page));
+  const init=page.match(/<script>(.*?)<\/script>/s)[1];
+  assert.ok(php.includes('sha256-'+createHash('sha256').update(init).digest('base64')));
   assert.ok(!php.includes('file_get_contents('));
   assert.ok(Buffer.byteLength(page)<8000);
-  assert.equal(files.size,43);
+  assert.equal(files.size,9);
   for(const [name,file] of files) {
     assert.ok(name.startsWith(createHash('sha256').update(file.body).digest('hex').slice(0,16)));
   }
@@ -31,7 +34,13 @@ test('production bundle parses and resolves every static reference',()=>{
   for(const key of used) assert.ok(files.has(key),key);
   assert.equal(used.size,files.size);
   assert.match(css,/url\('\?asset=[\w.-]+\.woff2'\)/);
-  assert.ok(script.includes('mediaURL['));
-  assert.ok(!script.includes('fetch('));
+  assert.ok(!/demo\.js|Marco Rossi|Account demo|oltrelescale|vf\.workspace\.1|\.webp/.test(script+page+css));
+  assert.ok(![...files.keys()].some(name=>name.endsWith('.webp')));
+  assert.ok(!script.includes('https://viralfeedy.com/#catalogo='));
+  assert.ok(!/\bfetch\(['"]http/.test(script));
+  for(const key of ['accounts.json','supplement.bin']){
+    const packaged=[...files.entries()].find(([k])=>k.endsWith(key))[1].body;
+    assert.ok(packaged.equals(readFileSync('dist/assets/catalog/'+key)));
+  }
+  assert.ok(files.get([...files.keys()].find(x=>x.endsWith('accounts.json'))).body.length<850000);
 });
-

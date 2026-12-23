@@ -4,42 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#151a21">
-  <meta name="description" content="Scopri le idee che funzionano su Instagram. Esplora reel e post per nicchia, confronta le interazioni e raccogli i tuoi preferiti.">
+  <meta name="description" content="Esplora i profili Instagram per nicchia, paese e follower. Raccogli gli account, i reel e i post che ti ispirano.">
   <title>Viralfeedy</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
   <link rel="preload" href="assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/posts/1.webp" as="image" fetchpriority="high">
+  <link rel="preload" href="assets/catalog/accounts.json" as="fetch" crossorigin>
   <link rel="license" href="assets/fonts/OFL.txt">
   <link rel="stylesheet" href="css/site.css">
   <link rel="stylesheet" href="css/feed.css">
   <link rel="stylesheet" href="css/panels.css">
   <link rel="modulepreload" href="js/icons.js">
   <link rel="modulepreload" href="js/model.js">
-  <link rel="modulepreload" href="js/demo.js">
+  <link rel="modulepreload" href="js/catalog.js">
   <link rel="modulepreload" href="js/store.js">
   <link rel="modulepreload" href="js/views.js">
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <script>try {const s = JSON.parse(localStorage.getItem('vf.workspace.1')); if(s?.dark)document.documentElement.dataset.theme='dark'; if(s?.compact)document.documentElement.classList.add('compact')} catch {}</script>
+  <script>try {const s = JSON.parse(localStorage.getItem('vf.workspace.2.'+(location.hash.startsWith('#catalogo=')||sessionStorage.getItem('vf.catalog.session')?'full':'public'))); if(s?.dark)document.documentElement.dataset.theme='dark'; if(s?.compact)document.documentElement.classList.add('compact')} catch {}</script>
   <a class="jump" href="#main">Vai ai contenuti</a>
   <div class="mobile-top">
     <button type="button" class="icon-btn" data-action="menu" aria-controls="sidebar" aria-expanded="false" aria-label="Apri menu" data-icon="menu"></button>
-    <a class="brand" href="#feed"><img src="assets/wordmark.svg" width="209" height="44" alt="Viralfeedy"></a>
-    <button class="icon-btn" data-action="account" aria-label="Il mio account"><img class="avatar" src="assets/profiles/16.webp" width="32" height="32" alt=""></button>
+    <a class="brand" href="#esplora"><img src="assets/wordmark.svg" width="209" height="44" alt="Viralfeedy"></a>
+    <button class="icon-btn" data-action="account" aria-label="Il mio spazio"><span data-icon="user"></span></button>
   </div>
   <div id="shade" data-action="close-menu" hidden></div>
   <aside id="sidebar" aria-label="Menu principale">
     <div class="brand-row">
-      <a class="brand" href="#feed">
+      <a class="brand" href="#esplora">
         <img src="assets/wordmark.svg" width="209" height="44" alt="Viralfeedy">
         <span>Per Instagram</span>
       </a>
-      <a class="mini-brand" aria-label="Viralfeedy" href="#feed"><img src="assets/favicon.svg" width="46" height="46" alt=""></a>
+      <a class="mini-brand" aria-label="Viralfeedy" href="#esplora"><img src="assets/favicon.svg" width="46" height="46" alt=""></a>
       <button type="button" data-action="close-menu" data-icon="x" class="close-mobile icon-btn" aria-label="Chiudi menu"></button>
     </div>
     <nav class="sections" aria-label="Principale">
-      <a href="#feed" data-page="feed" title="Feed" aria-label="Feed" aria-current="page"><span data-icon="grid9"></span><span class="navtext">Feed</span></a>
+      <a href="#esplora" data-page="esplora" title="Esplora" aria-label="Esplora" aria-current="page"><span data-icon="grid9"></span><span class="navtext">Esplora</span></a>
+      <a href="#feed" data-page="feed" title="Il mio feed" aria-label="Il mio feed"><span data-icon="reel"></span><span class="navtext">Il mio feed</span></a>
       <a href="#collezione" data-page="collezione" title="Collezione" aria-label="Collezione"><span data-icon="bookmark"></span><span class="navtext">Collezione</span><span class="counter" id="saved-count"></span></a>
       <a href="#impostazioni" data-page="impostazioni" title="Impostazioni" aria-label="Impostazioni"><span data-icon="settings"></span><span class="navtext">Impostazioni</span></a>
     </nav>
@@ -48,9 +49,9 @@
       <button type="button" data-action="help" title="Supporto" aria-label="Supporto"><span data-icon="help"></span><span class="navtext">Supporto</span></button>
       <button type="button" data-action="sidebar" title="Riduci menu" aria-label="Riduci menu"><span data-icon="panel"></span><span class="navtext">Riduci menu</span></button>
       <div class="account-row">
-        <button type="button" data-action="account" title="Il mio account" aria-label="Il mio account">
-          <img class="avatar" src="assets/profiles/16.webp" width="38" height="38" alt="">
-          <span class="navtext"><b id="my-name">Marco Rossi</b><small>Account demo</small></span><span class="navtext" data-icon="chevrons"></span>
+        <button type="button" data-action="account" title="Il mio spazio" aria-label="Il mio spazio">
+          <span class="self" data-icon="user"></span>
+          <span class="navtext"><b id="my-name">Il mio spazio</b><small><span id="workspace-mode">Su questo dispositivo</span></small></span><span class="navtext" data-icon="chevrons"></span>
         </button>
       </div>
     </div>
@@ -58,11 +59,11 @@
   <main id="main" tabindex="-1">
     <div class="page">
       <header class="page-head">
-        <h1 id="title">Feed</h1>
+        <div class="heading"><h1 id="title">Esplora</h1><span id="subtitle"></span></div>
         <div class="head-actions">
           <div class="search" id="search" role="search">
             <span data-icon="search"></span>
-            <input id="query" type="search" maxlength="100" placeholder="Cerca per parola o account" autocomplete="off" aria-label="Cerca per parola o account">
+            <input id="query" type="search" maxlength="100" placeholder="Cerca @account, nome o nicchia" autocomplete="off" aria-label="Cerca @account, nome o nicchia">
             <kbd>/</kbd>
             <button type="button" class="icon-btn" aria-label="Cancella ricerca" data-action="clear" data-icon="x" hidden></button>
           </div>
@@ -75,8 +76,9 @@
       <section id="toolbar" aria-label="Filtri"></section>
       <div id="active" hidden></div>
       <p class="sr-only" role="status" id="status"></p>
-      <section id="results" aria-label="Contenuti"></section>
+      <section id="results" aria-label="Contenuti"><p class="loading">Caricamento dei profili…</p></section>
       <div id="end"></div>
+      <footer id="credits"><button data-action="sources">Fonti e date</button> · Dati di <a href="https://fastsocial.co/most-followed-instagram-accounts" target="_blank" rel="noopener noreferrer">FastSocial</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></footer>
       <noscript>Per esplorare il feed e salvare i contenuti, attiva JavaScript.</noscript>
     </div>
   </main>

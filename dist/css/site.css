@@ -143,3 +143,46 @@ kbd{font:500 .8rem/1.5 Inter,sans-serif;min-width:21px;text-align:center;color:v
   #active{font-size:.81rem}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+.heading{display:grid;gap:3px}
+#subtitle{color:var(--muted);font-size:.88rem;letter-spacing:-.012em}
+#subtitle:empty{display:none}
+.page-head{margin-bottom:22px}
+#sidebar .self{display:grid;place-items:center;width:35px;height:35px;border:1px solid #ffffff2d;background:#ffffff0e;border-radius:50%;color:var(--mint)}
+#sidebar .account-row .navtext{margin:0}
+#sidebar .account-row .navtext:last-child{margin-left:auto}
+#sidebar .account-row #workspace-mode{margin-left:0;font-size:.75rem}
+#credits{text-align:center;color:var(--muted);font-size:.8rem;margin-top:36px}
+#credits a:hover,#credits button:hover{text-decoration:underline}
+#active{margin:19px 1px 0;scroll-margin-top:14px;gap:15px;line-height:1.45;flex-wrap:wrap;font-size:.85rem}
+#active .summary{margin-right:auto;min-width:0;overflow-wrap:anywhere}
+.summary strong{font-weight:630;color:var(--text)}
+#active button{font-size:.81rem}
+#active .credit-link{color:var(--muted);font-weight:520}
+#active .credit-link:hover{color:var(--accent)}
+#active .sample[aria-pressed=true]{text-decoration:underline;text-underline-offset:4px}
+#page-form,#page-form label{display:flex;align-items:center;justify-content:center;gap:14px;font-size:.875rem}
+#page-form label{gap:7px}
+#page-form input{width:68px;text-align:center;padding:7px 4px;border:1px solid var(--line);background:var(--surface);border-radius:9px;color:var(--text);appearance:textfield;-moz-appearance:textfield}
+#page-form input:focus{border-color:var(--accent)}
+#page-form input::-webkit-inner-spin-button{appearance:none}
+#page-form button:disabled{opacity:.4;cursor:auto}
+.loading{margin:22px 0;color:var(--muted);font-size:.92rem}
+@media(min-width:591px) and (max-width:700px){
+  .search{width:215px}
+  #subtitle{font-size:.79rem}
+  .page-head{gap:8px}
+}
+@media(max-width:590px){
+  #subtitle{font-size:.79rem}
+  .search{width:100%}
+  #active{gap:10px;margin-top:14px;font-size:.81rem}
+  #active .sample~.credit-link{display:none}
+  #active button{font-size:.79rem}
+  #page-form input{font-size:1rem}
+}
+@media(max-width:355px){
+  .page-head{gap:10px}
+  .heading{max-width:calc(100% - 90px)}
+  #subtitle{font-size:.73rem}
+  h1{font-size:1.63rem}
+}

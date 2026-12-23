@@ -1,4 +1,10 @@
 const paths = {
+  globe:'<circle cx="12" cy="12" r="9.6"/><ellipse cx="12" cy="12" rx="4.3" ry="9.6"/><path d="M2.7 12h18.6"/>',
+  flag:'<path d="M4 21V4c5-4 11 4 16 0v11c-5 4-11-4-16 0"/>',
+  instagram:'<rect x="2.6" y="2.6" width="18.8" height="18.8" rx="5.7"/><circle cx="12" cy="12" r="4.5"/><circle cx="17.45" cy="6.6" r=".6" fill="currentColor"/>',
+  arrow:'<path d="M5 19 19 5M6 5h13v13"/>',
+  pin:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>',
+  lock:'<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/>',
   grid9: '<path stroke="none" fill="currentColor" d="M1 1h6.3v6.3H1zM8.85 1h6.3v6.3h-6.3zm7.85 0H23v6.3h-6.3zM1 8.85h6.3v6.3H1zm7.85 0h6.3v6.3h-6.3zm7.85 0H23v6.3h-6.3zM1 16.7h6.3V23H1zm7.85 0h6.3V23h-6.3zm7.85 0H23V23h-6.3z"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.35"/><rect x="14" y="3" width="7" height="7" rx="1.35"/><rect x="3" y="14" width="7" height="7" rx="1.35"/><rect x="14" y="14" width="7" height="7" rx="1.35"/>',
   list: '<path d="M8.5 5H21M8.5 12H21M8.5 19H21M3 5h.65M3 12h.65M3 19h.65" stroke-width="2.2"/>',

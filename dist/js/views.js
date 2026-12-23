@@ -1,124 +1,162 @@
 import { icon } from './icons.js';
-import { short, fmt, age, esc, uniq, extraCount, sortNames, sorts, periods } from './model.js';
+import { short, fmt, showDate, esc, extraCount, sortNames, postSort, periods, nation, langName, profileURL } from './model.js';
 
-export const profile = id => `assets/profiles/${id}.webp`;
-export const cover = id => `assets/posts/${id}.webp`;
-export const avatar = id => `<img class="avatar" src="${profile(id)}" alt="" width="28" height="28" loading="lazy">`;
-const options = (list, selected) => Object.entries(list).map(([value,label])=>
+export const action=(name,label,pic='',id='',cls='')=>`<button type="button" class="${cls}" data-action="${name}" data-id="${esc(id)}">${pic?icon(pic,18):''}${esc(label)}</button>`;
+export const control=(name,label,pic,id='',cls='')=>`<button type="button" data-action="${name}" data-id="${esc(id)}" class="icon-btn ${cls}" title="${esc(label)}" aria-label="${esc(label)}">${icon(pic)}</button>`;
+const external=(href,label,pic='',cls='')=>`<a class="${cls}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${pic?icon(pic,17):''}${esc(label)}${icon('arrow',14)}</a>`;
+const options=(list,selected)=>Object.entries(list).map(([value,label])=>
   `<option value="${esc(value)}"${selected===value?' selected':''}>${esc(label)}</option>`).join('');
-const pairs = values => Object.fromEntries(values.map(v=>[v,v]));
-function field(name, label, choices, value, pic='') {
-  return `<label class="pick ${value ? 'chosen':''}">${pic ? icon(pic,17):''}
-    <select name="${name}" aria-label="${label}">${options(choices,value)}</select>${icon('down',16)}</label>`;
+const pairs=(values,format=v=>v)=>Object.fromEntries(values.map(v=>[v,format(v)]));
+function field(name,label,choices,value,pic=''){
+  return `<label class="pick">${pic?icon(pic,17):''}<select name="${name}" aria-label="${label}">${options(choices,value)}</select>${icon('down',16)}</label>`;
 }
-export const subs = (items,f) => ({
-  '':'Sottonicchia', ...pairs(uniq(items.filter(p=>!f.niche||p.niche===f.niche),'sub'))
-});
-export function filterBar(items, f, folded) {
-  const formats=[['reel','reel','Reels'],['post','photo','Post']];
-  return `<form id="filters" class="filters${folded?' folded':''}">
+function check(name,label,on){
+  return `<label class="check"><input type="checkbox" name="${name}" ${on?'checked':''}><span>${esc(label)}</span></label>`;
+}
+export const subs=(index,f)=>({'':'Sottonicchia',...pairs([...index.topics.keys()].filter(x=>!f.niche||index.topics.get(x)===f.niche).sort((a,b)=>a.localeCompare(b,'it')))});
+export function filterBar(index,f,folded,feed){
+  const formats=feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
+  const value=feed?f.type:f.country;
+  const countries={'':'Tutti i paesi',...pairs(index.regions,nation)};
+  return `<form id="filters" class="filters${folded?' folded':''}${feed?' feed-filter':''}">
     <button type="button" class="fold" data-action="fold" aria-label="${folded?'Mostra':'Riduci'} filtri" aria-expanded="${!folded}">
-      ${icon('funnel',22)}<span>Filtri</span>${icon('down',16)}
-    </button>
-    <div class="formats" role="group" aria-label="Formato">${formats.map(([val,pic,label])=>
-      `<button type="button" data-action="format" data-value="${val}" aria-pressed="${f.type===val}">${icon(pic,22)}${label}</button>`).join('')}</div>
+      ${icon('funnel',22)}<span>Filtri</span>${icon('down',16)}</button>
+    <div class="formats" role="group" aria-label="${feed?'Formato':'Paese'}">${formats.map(([val,pic,label])=>
+      `<button type="button" data-action="format" data-value="${val}" aria-pressed="${value===val}">${icon(pic,21)}${label}</button>`).join('')}</div>
     <div class="choices">
-      ${field('niche','Nicchia',{'':'Nicchia',...pairs(uniq(items,'niche'))},f.niche,'layers')}
-      ${field('days','Periodo',Object.fromEntries(['1','7','30','90','0'].map(k=>[k,periods[k]])),f.days,'calendar')}
-      ${field('sub','Sottonicchia',subs(items,f),f.sub,'branch')}
-      ${field('sort','Ordina per',sortNames,f.sort,sorts[f.sort])}
+      ${field('niche','Nicchia',{'':'Nicchia',...pairs(index.niches)},f.niche,'layers')}
+      ${feed?field('days','Periodo',periods,f.days,'calendar'):field('country','Paese associato',countries,f.country,'pin')}
+      ${field('sub','Sottonicchia',subs(index,f),f.sub,'branch')}
+      ${field('sort','Ordina per',feed?postSort:sortNames,f.sort,'sort')}
     </div>
     <div class="filter-end">
-      <label class="check"><input type="checkbox" name="hide" ${f.hide?'checked':''}><span>Nascondi salvati</span></label>
+      ${check('hide','Nascondi salvati',f.hide)}
       <div class="apply-row">
-        <button type="button" class="more-filters" data-action="advanced" title="Altri filtri" aria-label="Altri filtri">${icon('tune',20)}${extraCount(f)?`<b>${extraCount(f)}</b>`:''}</button>
+        <button type="button" class="more-filters" data-action="advanced" title="Altri filtri" aria-label="Altri filtri">${icon('tune',20)}${extraCount(f)||f.kind?`<b>${extraCount(f)+(f.kind?1:0)}</b>`:''}</button>
         <button class="primary" type="submit">Applica</button>
       </div>
-    </div>
-  </form>`;
+    </div></form>`;
 }
-export function advanced(items,f) {
+const numberField=(key,label,value,placeholder='Facoltativo')=>`<label>${label}<input type="number" inputmode="numeric" name="${key}" min="0" max="999999999999" value="${esc(value??'')}" placeholder="${placeholder}"></label>`;
+export function advanced(index,f,feed,full){
   return `<form id="advanced" class="fields">
-    <label>Account${field('account','Account',{'':'Tutti gli account',...Object.fromEntries(uniq(items,'handle').map(h=>[h,'@'+h]))},f.account)}</label>
-    <label>Lingua${field('language','Lingua',{'':'Tutte le lingue',...pairs(uniq(items,'language'))},f.language)}</label>
-    <label>Visualizzazioni minime<input type="number" min="0" max="9999999999" inputmode="numeric" name="minViews" placeholder="0" value="${esc(f.minViews)}"></label>
-    <label>Mi piace minimi<input type="number" min="0" max="9999999999" inputmode="numeric" name="minLikes" placeholder="0" value="${esc(f.minLikes)}"></label>
+    ${feed?numberField('minViews','Visualizzazioni minime',f.minViews)+numberField('minLikes','Mi piace minimi',f.minLikes):
+    `<label>Tipo di profilo${field('kind','Tipo di profilo',{'':'Tutti i profili',people:'Persone e creator',org:'Organizzazioni'},f.kind)}</label>
+      <label>Lingua indicativa${field('language','Lingua indicativa',{'':'Tutte le lingue',...pairs(index.languages,langName)},f.language)}</label>
+      ${numberField('minFollowers','Follower minimi',f.minFollowers)}
+      ${check('measured','Solo profili con follower rilevati',f.measured)}
+      ${full?check('sample','Solo la selezione di 500 profili',f.sample):''}
+      <p class="muted">Il paese e la lingua sono indicativi. I follower si riferiscono alla data riportata in ogni scheda.</p>`}
     <div class="btns"><button type="button" class="secondary" data-action="clear-extra">Azzera</button><button class="primary">Applica filtri</button></div></form>`;
 }
-export const action = (name, label, pic, id='', cls='') => `<button type="button" class="${cls}" data-action="${name}" data-id="${id}">${pic?icon(pic,18):''}${label}</button>`;
-export const control = (name,label,pic,id='',cls='') => `<button type="button" data-action="${name}" data-id="${id}" class="icon-btn ${cls}" title="${label}" aria-label="${label}">${icon(pic)}</button>`;
-export function saveButton(id, saved) {
+export function saveButton(id,saved){
   const label=saved?'Rimuovi dai salvati':'Salva in Collezione';
-  return `<button type="button" data-action="save" data-id="${id}" class="save icon-btn" aria-pressed="${saved}" aria-label="${label}" title="${label}">${icon('bookmark',22)}</button>`;
+  return `<button type="button" data-action="save" data-id="${esc(id)}" class="save icon-btn" aria-pressed="${saved}" aria-label="${label}" title="${label}">${icon('bookmark',20)}</button>`;
 }
-export function metrics(p) {
-  return `<div class="metrics">
-    <span title="${fmt(p.views)} visualizzazioni" aria-label="${fmt(p.views)} visualizzazioni">${icon(p.type==='reel'?'play':'photo',17)}${short(p.views)}</span>
-    <span title="${fmt(p.likes)} Mi piace" aria-label="${fmt(p.likes)} Mi piace">${icon('heart',16)}${short(p.likes)}</span>
-    <span title="${fmt(p.comments)} commenti" aria-label="${fmt(p.comments)} commenti">${icon('comment',16)}${short(p.comments)}</span>
-  </div>`;
+export function monogram(p){
+  const parts=(p.name||p.handle).match(/[\p{L}\p{N}]+/gu)||[p.handle];
+  const initials=(parts.length>1?Array.from(parts[0])[0]+Array.from(parts.at(-1))[0]:Array.from(parts[0]).slice(0,2).join('')).toLocaleUpperCase('it');
+  const tone=Array.from(p.handle).reduce((n,c)=>n+c.charCodeAt(0),0)%8;
+  return `<span aria-hidden="true" class="mono tone-${tone}">${esc(initials)}</span>`;
 }
-export function card(p, data, i) {
-  return `<article class="card" data-post="${p.id}" aria-label="${p.type==='reel'?'Reel':'Post'} di ${esc(p.handle)}">
-    ${metrics(p)}
-    <div class="visual">
-      <button type="button" class="preview" data-action="detail" data-id="${p.id}" aria-label="Apri · ${esc(p.caption)}">
-        <img src="${cover(p.id)}" alt="${esc(p.alt)}" width="450" height="548" ${i<2?'loading="eager"':'loading="lazy"'} ${!i?'fetchpriority="high"':''}>
-      </button>
-      <button type="button" class="byline" data-action="author" data-id="${p.id}">
-        ${avatar(p.creator)}<strong>@${esc(p.handle)}</strong><span>·</span><time>${age(p.hours)}</time>
-      </button>
-      <div class="caption"><p>${esc(p.caption)}</p><small>${esc(p.niche)} · ${esc(p.sub)}</small></div>
-    </div>
+function identity(p){
+  return `${monogram(p)}<span class="who"><strong dir="auto">${esc(p.name||'@'+p.handle)}</strong><small>${p.name?'@'+esc(p.handle):'Instagram'}</small></span>`;
+}
+const postLabel=p=>p.type==='reel'?'Reel':'Post';
+function formatStats(p){
+  return [['play','Visualizzazioni',p.views],['heart','Mi piace',p.likes],['comment','Commenti',p.comments]].filter(a=>a[2]!=null);
+}
+export function card(p,data){
+  const account=p.type==='account',id=esc(p.id);
+  const tag=account?p.niche:postLabel(p)+' · '+p.niche;
+  const secondary=account?p.sub:p.caption||p.sub;
+  return `<article class="card" data-item="${id}" aria-label="${account?'Profilo':postLabel(p)} di @${p.handle}">
+    <button type="button" class="profile" data-action="detail" data-id="${id}" aria-label="Apri scheda di @${p.handle}">${identity(p)}</button>
+    ${saveButton(p.id,data.saved.includes(p.id))}
+    <button type="button" class="topic" data-action="${account?'related':'detail'}" data-id="${id}" title="${esc(tag+' · '+secondary)}">
+      <strong>${esc(tag)}</strong><span>${esc(secondary)}</span></button>
+    <div class="stats">${account?`${p.followers!=null?`<span title="${fmt(p.followers)} follower · ${showDate(p.date)}"><b>${short(p.followers)}</b> follower</span>`:''}
+      ${p.country?`<span title="Paese associato · ${esc(nation(p.country))}">${icon('pin',14)}${esc(nation(p.country))}</span>`:''}`:
+      formatStats(p).map(([pic,n,v])=>`<span title="${fmt(v)} ${n}">${icon(pic,15)}${short(v)}</span>`).join('')}
+      ${!account&&p.published?`<span>${showDate(p.published)}</span>`:''}</div>
     <div class="card-foot">
+      ${account?external(profileURL(p),'Profilo','instagram')+external(profileURL(p)+'reels/','Reel','reel'):external(p.url,'Apri su Instagram','instagram')}
       ${control('more','Altre azioni','more',p.id,data.notes[p.id]?'with-note':'')}
-      ${saveButton(p.id,data.saved.includes(p.id))}
-      ${control('detail','Espandi contenuto','expand',p.id)}
     </div>
   </article>`;
 }
-export function collectionBar(data, selected) {
-  const tabs = [{key:'all',name:'Tutti i salvati',ids:data.saved},...data.folders];
+export function collectionBar(data,selected){
+  const tabs=[{key:'all',name:'Tutti i salvati',ids:data.saved},...data.folders];
   return `<div class="folders">${tabs.map(f=>`<button class="folder-chip" data-action="folder" data-key="${esc(f.key)}" aria-pressed="${selected===f.key}">${icon(f.key==='all'?'bookmark':'folder',17)}${esc(f.name)}<b>${f.ids.length}</b></button>`).join('')}
     ${selected!=='all'?control('edit-folder','Modifica raccolta','edit'):''}
     ${action('new-folder','Nuova raccolta','plus','','secondary')}</div>`;
 }
-export function empty(searching, collection,folder) {
-  const filtered=searching||!collection;
-  return `<div class="empty">${icon(filtered?'search':'bookmark',36)}
-  <h2>${filtered?'Nessun risultato':(folder?'Raccolta vuota':'Nessun contenuto salvato')}</h2>
-  <p>${filtered?'Prova una ricerca diversa o modifica i filtri.':(folder?'Usa il menu dei post per aggiungerli alla raccolta.':'Tocca il segnalibro su un contenuto del feed per ritrovarlo qui.')}</p>
-  ${action(filtered?'reset':'home',filtered?'Azzera ricerca e filtri':'Esplora il feed','','','primary')}</div>`;
+export function empty(searching,page,folder,hasLinks){
+  let title='Nessun risultato',hint='Prova una ricerca diversa o modifica i filtri.',btn=action('reset','Azzera ricerca e filtri','','','primary'),pic='search';
+  if(!searching&&page==='collezione'){
+    title=folder?'Raccolta vuota':'Nessun contenuto salvato';
+    hint=folder?'Usa il menu di un profilo o di un link per aggiungerlo alla raccolta.':'Usa il segnalibro per ritrovare qui profili, reel e post.';
+    pic='bookmark';btn=action('home','Esplora i profili','','','primary');
+  }
+  if(page==='feed'&&!hasLinks){
+    title='Crea il tuo feed';pic='reel';
+    hint='Apri un profilo, copia il link di un reel o di un post da Instagram e aggiungilo qui. Potrai confrontare le statistiche che inserisci e organizzare i link in raccolte.';
+    btn=action('add','Aggiungi un link','plus','','primary')+action('home','Esplora i profili','','','secondary');
+  }
+  return `<div class="empty">${icon(pic,36)}<h2>${title}</h2><p>${hint}</p>${btn}</div>`;
 }
-export function detail(p, data, position, total) {
-  const saved = data.saved.includes(p.id);
-  return `<div class="detail-photo">
-    <img src="${cover(p.id)}" alt="${esc(p.alt)}">
-    ${total>1?control('prev','Precedente','prev')+control('next','Successivo','next'):''}
-  </div><div class="detail-body">
-    <button type="button" data-action="author" data-id="${p.id}" class="byline">${avatar(p.creator)}<strong>@${esc(p.handle)}</strong><span>·</span>${age(p.hours)}</button>
-    <h2 id="dialog-title">${esc(p.caption)}</h2>
-    <div class="tags"><span>${p.type==='reel'?'Reel':'Post'}</span><span>${esc(p.niche)}</span><span>${esc(p.sub)}</span></div>
-    <dl class="numbers">${[['play','Visualizzazioni',p.views],['heart','Mi piace',p.likes],['comment','Commenti',p.comments]].map(([pic,name,v])=>`<div><dt>${icon(pic,17)}${name}</dt><dd>${fmt(v)}</dd></div>`).join('')}</dl>
+export function detail(p,data,position,total){
+  const account=p.type==='account',saved=data.saved.includes(p.id);
+  const rows=[['layers','Nicchia',p.niche],['branch','Sottonicchia',p.sub]];
+  if(account){
+    if(p.country)rows.push(['pin','Paese associato',nation(p.country)]);
+    if(p.language)rows.push(['globe','Lingua indicativa',langName(p.language)]);
+    if(p.followers!=null)rows.push(['user','Follower',fmt(p.followers)],['calendar','Rilevazione',showDate(p.date)]);
+    if(p.kind!=='c')rows.push(['user','Tipo',p.kind==='o'?'Organizzazione':'Persona']);
+  }else{
+    if(p.published)rows.push(['calendar','Pubblicazione',showDate(p.published)]);
+    rows.push(...formatStats(p).map(([pic,name,v])=>[pic,name,fmt(v)]));
+  }
+  return `<div class="detail-body">
+    <h2 id="dialog-title">${identity(p)}</h2>
+    ${account?'':`<p class="post-text"><b>${postLabel(p)}</b> ${esc(p.caption)}</p>`}
+    <dl class="numbers">${rows.map(([pic,name,v])=>`<div><dt>${icon(pic,17)}${name}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    <div class="outlinks">${account?external(profileURL(p),'Profilo Instagram','instagram','primary')+external(profileURL(p)+'reels/','Reel','reel','secondary'):external(p.url,'Apri su Instagram','instagram','primary')+action('edit-link','Modifica','edit',p.id,'secondary')}</div>
     <div class="detail-actions">
-    ${action('save',saved?'Salvato':'Salva','bookmark',p.id,saved?'primary marked':'primary')}
+    ${action('save',saved?'Salvato':'Salva','bookmark',p.id,saved?'secondary marked':'secondary')}
     ${control('organize','Organizza in raccolte','folder',p.id,'secondary')}
-    ${control('copy','Copia didascalia','copy',p.id,'secondary')}
-    ${control('note','Scrivi una nota','edit',p.id,'secondary')}</div>
+    ${control('copy','Copia link','copy',p.id,'secondary')}
+    ${control('note','Scrivi una nota','edit',p.id,'secondary')}
+    ${account?control('add','Aggiungi post o reel al feed','plus',p.id,'secondary'):control('delete-link','Elimina dal feed','trash',p.id,'secondary')}</div>
     ${data.notes[p.id]?`<p class="note">${esc(data.notes[p.id])}</p>`:''}
-    <small class="muted">Anteprima con dati di esempio · ${position+1} di ${total}</small>
+    <p class="muted">${account?(p.followers!=null?'Follower da FastSocial alla data indicata. ':'')+'Nicchia e paese sono indicativi.':'Link e statistiche inseriti su questo dispositivo.'}</p>
+    ${total>1?`<div class="steps">${control('prev','Precedente','prev')}<small class="muted">${fmt(position+1)} di ${fmt(total)}</small>${control('next','Successivo','next')}</div>`:''}
   </div>`;
 }
-export function settings(data) {
+export function linkForm(creator,post){
+  return `<form class="fields" id="link-form" data-id="${esc(post?.id??'')}">
+    <label>Account del catalogo<input name="handle" autocapitalize="off" autocomplete="off" placeholder="@account" required maxlength="31" value="${esc(creator?.handle??'')}" ${!creator?'autofocus':''}></label>
+    <label>Link Instagram<input name="url" type="url" required placeholder="https://www.instagram.com/reel/…" value="${esc(post?.url??'')}" ${creator?'autofocus':''}></label>
+    <label>Descrizione<textarea name="caption" rows="3" maxlength="500" placeholder="Facoltativa">${esc(post?.caption??'')}</textarea></label>
+    <details ${post?'open':''}><summary>Data e statistiche facoltative</summary><div class="fields">
+      <label>Data di pubblicazione<input name="published" type="date" value="${esc(post?.published??'')}"></label>
+      ${numberField('views','Visualizzazioni',post?.views)}${numberField('likes','Mi piace',post?.likes)}${numberField('comments','Commenti',post?.comments)}
+    </div></details>
+    <p class="muted">Il link e le statistiche restano in questo browser. I dati si inseriscono a mano.</p>
+    <p id="link-error" role="alert" hidden></p><button class="primary">${post?'Salva modifiche':'Aggiungi al feed'}</button></form>`;
+}
+export function settings(data,index,full){
   return `<div class="settings">
-    <section class="group"><h2>Il mio account</h2>
-    <button class="row" data-action="account">${avatar(16)}<span>${esc(data.name)}<small>Profilo demo su questo dispositivo</small></span>${icon('edit',18)}</button></section>
+    <section class="group"><h2>Il mio spazio</h2>
+    <button class="row" data-action="account">${icon('user')}<span>${esc(data.name)}<small>Raccolte e note in questo browser</small></span>${icon('edit',18)}</button></section>
     <section class="group"><h2>Aspetto</h2>
       <button class="row" data-action="theme" aria-pressed="${data.dark}">${icon('moon')}<span>Tema scuro</span><span class="toggle"></span></button>
       <button class="row" data-action="change-layout">${icon(data.layout)}<span>Visualizzazione</span><b>${data.layout==='grid'?'Griglia':'Elenco'}</b>${icon('chevrons',17)}</button>
     </section>
-    <section class="group"><h2>Contenuti</h2>
-      <button class="row" data-action="sources">${icon('user')}<span>Account del feed<small>Esplora i profili di esempio</small></span>${icon('next',18)}</button>
+    <section class="group"><h2>Catalogo${full?' riservato':''}</h2>
+      <button class="row" data-action="home">${icon('grid')}<span>Esplora i profili<small>${fmt(index.items.length)} account · ${index.niches.length} nicchie · ${index.topics.size} sottonicchie</small></span>${icon('next',18)}</button>
+      <button class="row" data-action="sources">${icon('layers')}<span>Fonti e date</span>${icon('next',18)}</button>
       <button class="row" data-action="help">${icon('help')}<span>Supporto e guida</span>${icon('next',18)}</button>
+      ${full?`<button class="row" data-action="leave">${icon('lock')}<span>Torna al catalogo pubblico<small>Per rientrare usa il link riservato. Le raccolte restano separate.</small></span>${icon('next',18)}</button>`:''}
     </section></div>`;
 }

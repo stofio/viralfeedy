@@ -1,72 +1,111 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { readFileSync, statSync } from 'node:fs';
-import { posts } from '../dist/js/demo.js';
-import { defaultFilters, filterPosts, toggleSave, assignFolders, esc } from '../dist/js/model.js';
+import { readFileSync } from 'node:fs';
+import { expandRows, unlockCatalog } from '../dist/js/catalog.js';
+import { defaultFilters, feedDefaults, prepareCatalog, filterItems, linkRecord, combineLink, toggleSave, assignFolders, esc } from '../dist/js/model.js';
 import { loadWorkspace, persist } from '../dist/js/store.js';
-import { card, subs, detail } from '../dist/js/views.js';
+import { card, subs, detail, filterBar, advanced } from '../dist/js/views.js';
 
-const search=(opts={},term='')=>filterPosts(posts,{...defaultFilters,...opts},term,[2,7,16]);
-test('default feed, date, format, sort and saved filter',()=>{
-  assert.deepEqual(search().map(p=>p.id),Array.from({length:12},(_,i)=>i+1));
-  assert.equal(search({hide:true}).length,10);
-  assert.equal(search({type:'post'}).length,6);
-  assert.equal(search({days:1,sort:'recent'})[0].id,9);
-  assert.equal(search({days:0,type:''}).length,posts.length);
-  assert.equal(search({sort:'likes'})[2].id,7);
-  assert.equal(search({sort:'comments'})[2].id,7);
-});
-test('taxonomy and combined filters stay consistent',()=>{
-  assert.deepEqual(Object.keys(subs(posts,{niche:'Viaggi'})),['','Città','Mare','Montagna']);
-  assert.equal(search({niche:'Viaggi',sub:'Mare',days:30}).length,2);
-  assert.deepEqual(search({language:'Inglese'}).map(p=>p.id),[9]);
-  assert.equal(search({minViews:10000000,minLikes:500000}).length,1);
-  assert.equal(search({type:'',days:0,account:'oltrelescale'}).length,2);
-  assert.equal(search({},'@oltrelescale').length,1);
-  assert.equal(search({},'PIÙ').length,0);
-  assert.equal(search({},'citta')[0].id,12);
-  assert.equal(search({},'Pasta pomodoro')[0].id,2);
-});
-test('saved ordering, duplicate prevention, folder cleanup and note independence',()=>{
-  const data={saved:[2],folders:[{key:'a',ids:[]},{key:'b',ids:[]}],notes:{1:'Idea'}};
-  assignFolders(data,1,['a','b']);assignFolders(data,1,['a','b']);
-  assert.deepEqual(data.saved,[1,2]);
-  assert.deepEqual(data.folders.map(f=>f.ids),[[1],[1]]);
-  const result=filterPosts(posts,{...defaultFilters,hide:true},'',data.saved,[2,1]);
-  assert.deepEqual(result.map(p=>p.id),[2,1]);
-  assert.equal(toggleSave(data,1),false);
-  assert.deepEqual(data.folders.map(f=>f.ids),[[],[]]);
-  assert.equal(data.notes[1],'Idea');
-  assert.equal(toggleSave(data,1),true);
-});
-test('browser storage and corrupt-data fallback',()=>{
-  let value='{';
-  globalThis.localStorage={getItem(){return value},setItem(_,v){value=v}};
-  const state=loadWorkspace(posts.map(p=>p.id));
-  assert.equal(state.layout,'grid');
-  state.saved.push(1,1,98);
-  state.dark=true;
-  assert.equal(persist(state),true);
-  const restored=loadWorkspace(posts.map(p=>p.id));
-  assert.equal(restored.dark,true);
-  assert.deepEqual(restored.saved,[2,7,16,1]);
-  delete globalThis.localStorage;
-  assert.equal(persist(state),false);
-});
-test('sample covers, avatars, IDs and accessible card actions',()=>{
-  const state={saved:[2],notes:{1:'<svg onload="test">'}};
-  assert.equal(new Set(posts.map(p=>p.id)).size,posts.length);
-  for(const [index,p] of posts.entries()){
-    assert.ok(p.hours>0 && p.likes<=p.views && p.comments>=0);
-    const html=card(p,state,index);
-    assert.match(html,/aria-label="Espandi contenuto"/);
-    for(const [,src] of html.matchAll(/<img src="([^"]+)"/g)){
-      const path='dist/'+src;
-      assert.ok(statSync(path).size<80000);
-      assert.equal(readFileSync(path).subarray(8,12).toString(),'WEBP');
-    }
+const bytes=readFileSync('dist/assets/catalog/accounts.json'), base=JSON.parse(bytes);
+const payload=readFileSync('dist/assets/catalog/supplement.bin');
+const data=prepareCatalog(expandRows(base));
+const lookup=(opts={},q='')=>filterItems(data.items,{...defaultFilters,...opts},q,[]);
+const state={saved:[],notes:{}};
+test('public profiles, unique handles and per-account measurements',()=>{
+  assert.equal(data.items.length,9911);
+  assert.equal(data.items.length,data.byId.size);
+  assert.equal(data.niches.length,25);
+  assert.equal(data.topics.size,102);
+  assert.equal(lookup({measured:true}).length,9750);
+  assert.equal(lookup({country:'IT'}).length,266);
+  assert.equal(lookup({sample:true}).length,0);
+  for(const p of data.items){
+    assert.match(p.handle,/^[a-z0-9_.]{1,30}$/);
+    assert.equal(p.followers==null,!p.date);
+    assert.equal(data.topics.get(p.sub),p.niche);
   }
-  assert.equal(esc('<&>'),'&lt;&amp;&gt;');
-  assert.ok(!detail(posts[0],state,0,posts.length).includes('<svg onload'));
 });
-
+test('search, niche, subniche and ranking',()=>{
+  assert.equal(lookup({},'@KHABY00')[0].handle,'khaby00');
+  assert.equal(lookup({},'Bottura chef')[0].handle,'massimobottura');
+  assert.equal(lookup({},'educazione curiosita').length,411);
+  assert.ok(lookup({country:'IT',niche:'Cucina'}).some(p=>p.handle==='massimobottura'));
+  assert.ok(Object.keys(subs(data,{niche:'Cucina'})).includes('Chef'));
+  assert.equal(lookup({minFollowers:'0'}).length,9750);
+  const ranked=lookup({sort:'followers'});
+  assert.ok(ranked[0].followers>100000000);
+  assert.equal(ranked.at(-1).followers,null);
+  assert.equal(lookup({kind:'people'}).length+lookup({kind:'org'}).length,data.items.length);
+  assert.equal(lookup({minFollowers:'1000000',niche:'Immobiliare'}).length,0);
+  assert.match(filterBar(data,defaultFilters,false,false),/Italia/);
+  assert.doesNotMatch(advanced(data,defaultFilters,false,false),/500 profili/);
+});
+test('no invented content, valid links, safe card and detail text',()=>{
+  const p=data.byId.get('khaby00'), first=card(p,state);
+  assert.match(first,/instagram.com\/khaby00\/reels\//);
+  assert.doesNotMatch(first,/<img|demo|undefined/);
+  const info=detail(p,state,0,1);
+  assert.match(info,/77\.337\.682/);
+  assert.match(info,/22 dic 2026/);
+  const unknown=data.items.find(p=>p.followers===null);
+  assert.doesNotMatch(card(unknown,state),/ follower/);
+  const malicious='<svg onload="test">';
+  assert.ok(!detail({...p,name:malicious},{...state,notes:{[p.id]:malicious}},0,2).includes(malicious));
+  assert.equal(esc('<&>'),'&lt;&amp;&gt;');
+});
+test('Instagram link types, missing counters, canonical links and filtering',()=>{
+  const byId=data.byId, input={handle:'@KHABY00',url:'https://www.instagram.com/reels/abc_DEFghij/?igsh=example',views:0};
+  const added=linkRecord(input,byId);
+  assert.equal(added.url,'https://www.instagram.com/reel/abc_DEFghij/');
+  assert.equal(added.likes,null);assert.equal(added.views,0);
+  const link=combineLink(added,byId.get(added.handle));
+  assert.equal(filterItems([link],{...feedDefaults,type:'reel',minViews:'0'},'khaby',[]).length,1);
+  assert.equal(filterItems([link],{...feedDefaults,minLikes:'0'},'',[]).length,0);
+  assert.equal(filterItems([link],{...feedDefaults,days:'7'},'',[]).length,0);
+  assert.equal(linkRecord({...input,url:'https://instagram.com/p/abc_DEFghij/'},byId).type,'post');
+  for(const change of [{url:'https://www.instagram.com.fake.test/p/abc_DEFghij/'},{url:'javascript:void(0)'},{views:-1},{handle:'@missing.creator.000'},{url:'https://www.instagram.com/someoneelse/reel/a_b_23/'},{published:'2026-02-30'}]){
+    assert.throws(()=>linkRecord({...input,...change},byId));
+  }
+});
+test('empty start, independent stores, folders, notes and reload',()=>{
+  const saved=new Map([['vf.workspace.1','{"saved":[1,2,3]}']]);
+  globalThis.localStorage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
+  const a=loadWorkspace(data.byId,false);
+  assert.deepEqual(a.saved,[]);
+  a.folders=[{key:'f1',name:'A',ids:[]},{key:'f2',name:'B',ids:[]}];
+  const id='khaby00';
+  a.notes[id]='Idea';
+  for(let i=0;i<2;i++)assignFolders(a,id,['f1','f2']);
+  assert.deepEqual(a.saved,[id]);
+  assert.deepEqual(a.folders.map(f=>f.ids),[[id],[id]]);
+  assert.ok(persist(a,false));
+  assert.deepEqual(loadWorkspace(data.byId,true).saved,[]);
+  assert.deepEqual(loadWorkspace(data.byId,false),a);
+  assert.equal(toggleSave(a,id),false);
+  assert.deepEqual(a.folders.map(f=>f.ids),[[],[]]);
+  assert.equal(a.notes[id],'Idea');
+  delete globalThis.localStorage;
+  assert.equal(persist(a,false),false);
+});
+test('preview rejects an invalid link',async()=>{
+  await assert.rejects(unlockCatalog(bytes,payload,'a'.repeat(43)));
+});
+test('full private catalog and balanced sample',{skip:!process.env.VF_LINK_FILE},async()=>{
+  const key=readFileSync(process.env.VF_LINK_FILE,'utf8').trim().split('#catalogo=')[1];
+  const extra=await unlockCatalog(bytes,payload,key);
+  const catalog=prepareCatalog(expandRows(base,extra));
+  assert.equal(catalog.items.length,30756);
+  assert.equal(catalog.byId.size,30756);
+  assert.equal(catalog.topics.size,153);
+  assert.equal(catalog.items.filter(p=>p.country==='IT').length,974);
+  assert.equal(catalog.items.filter(p=>p.language==='it').length,111);
+  const sample=filterItems(catalog.items,{...defaultFilters,sample:true},'',[]);
+  assert.equal(sample.length,500);
+  for(const n of catalog.niches)assert.equal(sample.filter(p=>p.niche===n).length,20);
+  assert.equal(sample.filter(p=>p.country==='IT').length,119);
+  assert.equal(sample[0].sample,1);
+  for(const p of extra.rows)assert.ok(!data.byId.has(p[0]));
+  for(const path of ['public/index.php','dist/js/catalog.js','dist/js/app.js','dist/index.html']){
+    assert.ok(!readFileSync(path,'utf8').includes(key),'Link leaked into '+path);
+  }
+});

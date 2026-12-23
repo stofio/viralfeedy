@@ -1,22 +1,27 @@
-import { posts } from './demo.js';
+import { fetchCatalog, forgetAccess } from './catalog.js';
 import { icon } from './icons.js';
-import { defaultFilters, filterPosts, toggleSave, assignFolders, clean, custom, esc, periods, sortNames } from './model.js';
+import { defaultFilters, feedDefaults, prepareCatalog, filterItems, toggleSave, assignFolders, clean, custom, esc, periods, sortNames, postSort, fmt, nation, langName, profileURL, linkRecord, combineLink, removeItem } from './model.js';
 import { loadWorkspace, persist } from './store.js';
-import { filterBar, card, collectionBar, empty, settings, detail, action, control, advanced, avatar } from './views.js';
+import { filterBar, card, collectionBar, empty, settings, detail, action, control, advanced, linkForm } from './views.js';
 
 const $ = (sel, root=document) => root.querySelector(sel);
 const $$ = (sel, root=document) => [...root.querySelectorAll(sel)];
 const dialog = $('#dialog'), query = $('#query'), popup = $('#popup'), toast = $('#toast');
-const names = {feed:'Feed', collezione:'Collezione', impostazioni:'Impostazioni'};
-const data = loadWorkspace(posts.map(p=>p.id));
-const mobile = matchMedia('(max-width: 760px)');
-let page, current=[], folder='all', filters={...defaultFilters}, draft={...filters}, folded=mobile.matches;
-let focusPost=null, noticeTimer, opener, popupButton, lastFocus, pageSize=12;
-const findPost = id=>posts.find(p=>p.id===Number(id));
+const names={esplora:'Esplora',feed:'Il mio feed',collezione:'Collezione',impostazioni:'Impostazioni'};
+const mobile=matchMedia('(max-width: 760px)');
+const pageSize=24, applied={esplora:defaultFilters,feed:feedDefaults};
+let page,current=[],folder='all',filters={...defaultFilters},draft={...filters},folded=mobile.matches;
+let focusPost=null,noticeTimer,opener,popupButton,lastFocus,pageNo=0;
+let index,data,full,denied,links,linkMap;
+const findPost=id=>index.byId.get(id)??linkMap.get(id);
+function refreshLinks(){
+  links=data.links.map(post=>combineLink(post,index.byId.get(post.handle)));
+  linkMap=new Map(links.map(post=>[post.id,post]));
+}
 const findFolder = key=>data.folders.find(f=>f.key===key);
 const activeFolder = ()=>findFolder(folder);
 const store = () => {
-  if (!persist(data)) notify('Salvataggio disponibile solo in questa scheda.');
+  if (!persist(data,full)) notify('Salvataggio disponibile solo in questa scheda.');
 };
 
 function hidePopup(restore=false) {
@@ -37,7 +42,13 @@ function shell() {
   html.classList.toggle('compact',data.compact);
   html.dataset.theme=data.dark?'dark':'light';
   $('#my-name').textContent=data.name;
+  $('#workspace-mode').textContent=full?'Catalogo riservato':'In questo browser';
   $('#saved-count').textContent=data.saved.length;
+  $('#saved-count').hidden=!data.saved.length;
+  $('#subtitle').textContent=page==='esplora'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
+    page==='feed'?'Reel e post aggiunti su questo dispositivo':page==='collezione'?'Profili e contenuti salvati':'';
+  query.placeholder=page==='feed'?'Cerca account o descrizione':'Cerca @account, nome o nicchia';
+  query.setAttribute('aria-label',query.placeholder);
   $('#sidebar [data-action="theme"]').setAttribute('aria-pressed',data.dark);
   const sidebarButton=$('[data-action="sidebar"]');
   const label=data.compact?'Espandi menu':'Riduci menu';
@@ -54,31 +65,49 @@ function shell() {
   $('[data-action="clear"]').hidden=!query.value;
 }
 
-function renderBar() {
-  $('#toolbar').innerHTML=page==='feed'?filterBar(posts,draft,folded):
-    page==='collezione'?collectionBar(data,folder):'';
+function renderBar(){
+  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed');
 }
-function results() {
-  const host=$('#results'), active=$('#active');
-  const searching=query.value.trim()!=='';
-  const collection=page==='collezione';
+function results(){
+  const host=$('#results'),active=$('#active'),end=$('#end');
+  if(page==='impostazioni'){
+    active.hidden=true;
+    host.className='';host.innerHTML=settings(data,index,full);
+    end.innerHTML='';$('#status').textContent='';return;
+  }
+  const collection=page==='collezione',feed=page==='feed';
   const members=collection?(activeFolder()?.ids??data.saved):null;
-  current=filterPosts(posts,filters,query.value,data.saved,members);
-  const summary = [filters.type==='all'||!filters.type?'Tutti i formati':filters.type==='reel'?'Reels':'Post',
-    filters.niche,filters.sub,filters.account?'@'+filters.account:'',periods[filters.days],sortNames[filters.sort],
-    filters.language, filters.minViews?'≥ '+filters.minViews+' visualizzazioni':'',
-    filters.minLikes?'≥ '+filters.minLikes+' Mi piace':'',filters.hide?'Salvati nascosti':''].filter(Boolean);
-  const applied = page==='feed'&&(custom(filters)||folded);
-  active.hidden=page==='impostazioni'||!(searching||applied);
-  active.innerHTML=active.hidden?'':`<span><strong>${current.length} ${current.length===1?'risultato':'risultati'}</strong>${applied?' · '+esc(summary.join(' · ')):''}</span>${searching||custom(filters)?action('reset','Azzera','clear'):''}`;
-  host.className=page==='impostazioni'?'':`posts ${data.layout}`;
-  host.innerHTML=page==='impostazioni'?settings(data):current.length
-    ?current.slice(0,pageSize).map((p,i)=>card(p,data,i)).join('')
-    :empty(searching,collection,folder!=='all');
-  $('#end').innerHTML=page==='impostazioni'||!current.length?'':(current.length>pageSize?
-    action('load','Mostra altri','','','secondary'):'<small>Contenuti e statistiche di esempio</small>');
-  $('#status').textContent=page==='impostazioni'?'':current.length+(current.length===1?' risultato':' risultati');
+  const pool=collection?members.map(findPost).filter(Boolean):feed?links:index.items;
+  current=filterItems(pool,filters,query.value,data.saved,members);
+  const searching=!!query.value.trim(),changed=!collection&&custom(filters,feed?feedDefaults:defaultFilters);
+  const f=filters;
+  const summary=collection?[]:[f.niche,f.sub,nation(f.country),langName(f.language),
+    f.type==='reel'?'Reel':f.type==='post'?'Post':'',f.days!=='0'?periods[f.days]:'',
+    f.kind==='org'?'Organizzazioni':f.kind==='people'?'Persone e creator':'',
+    f.minFollowers!==''?'≥ '+fmt(f.minFollowers)+' follower':f.measured?'Follower rilevati':'',
+    f.minViews!==''?'≥ '+fmt(f.minViews)+' visualizzazioni':'',
+    f.minLikes!==''?'≥ '+fmt(f.minLikes)+' Mi piace':'',f.hide?'Salvati nascosti':'',
+    folded&&changed?(feed?postSort:sortNames)[f.sort]:''].filter(Boolean);
+  const count=fmt(current.length)+(current.length===1?' risultato':' risultati');
+  const pages=Math.ceil(current.length/pageSize);
+  pageNo=Math.min(pageNo,Math.max(0,pages-1));
+  active.hidden=false;
+  active.innerHTML=`<div class="summary"><strong>${count}</strong>${summary.length?' · '+esc(summary.join(' · ')):''}</div>
+    ${searching||changed?action('reset','Azzera','clear'):''}
+    ${feed&&links.length?action('add','Aggiungi link','plus','','add-link'):''}
+    ${page==='esplora'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 500</button>`:''}
+    ${page==='esplora'?action('sources','Fonti e date','help','','credit-link'):''}`;
+  host.className='posts '+data.layout;
+  host.innerHTML=current.length?current.slice(pageNo*pageSize,(pageNo+1)*pageSize).map(p=>card(p,data)).join(''):empty(searching,page,folder!=='all',links.length);
+  end.innerHTML=pages>1?`<form id="page-form">
+    <button type="button" class="icon-btn secondary" data-action="page-prev" aria-label="Pagina precedente" ${pageNo?'':'disabled'}>${icon('prev')}</button>
+    <label>Pagina <input type="number" name="page" min="1" max="${pages}" inputmode="numeric" value="${pageNo+1}" required> di ${fmt(pages)}</label>
+    <button type="submit" class="sr-only">Vai alla pagina</button>
+    <button type="button" class="icon-btn secondary" data-action="page-next" aria-label="Pagina successiva" ${pageNo+1<pages?'':'disabled'}>${icon('next')}</button>
+  </form>`:'';
+  $('#status').textContent=count+(pages?' · Pagina '+(pageNo+1)+' di '+pages:'');
 }
+
 function render() {hidePopup();shell();renderBar();results()}
 function openMenu(open) {
   const aside=$('#sidebar');
@@ -95,8 +124,10 @@ function route() {
   const hash=location.hash.slice(1);
   if(hash==='main') return;
   if(dialog.open) dialog.close();
-  page=Object.hasOwn(names,hash)?hash:'feed';
-  query.value=''; folder='all'; pageSize=12;
+  if(hash.startsWith('catalogo=')){location.reload();return}
+  page=Object.hasOwn(names,hash)?hash:'esplora';
+  filters={...(applied[page]??defaultFilters)};
+  query.value=''; folder='all'; pageNo=0;
   draft={...filters};
   openMenu(false); render(); window.scrollTo(0,0);
 }
@@ -105,13 +136,14 @@ function go(name) {
   if(location.hash===target) route(); else location.hash=target;
 }
 function applyFilters() {
-  filters={...draft}; pageSize=12;
+  filters=applied[page]={...draft}; pageNo=0;
   if(mobile.matches) folded=true;
   render();
 }
 function reset() {
   query.value='';
-  if (page==='feed') filters={...defaultFilters};
+  pageNo=0;
+  if (applied[page]) filters=applied[page]={...(page==='feed'?feedDefaults:defaultFilters)};
   draft={...filters};
   render();
 }
@@ -158,7 +190,7 @@ function more(btn,id) {
   popupButton=btn;
   btn.setAttribute('aria-expanded','true');
   popup.innerHTML=action('organize','Organizza in raccolte','folder',id)+action('note',data.notes[id]?'Modifica nota':'Aggiungi nota','edit',id)
-    +action('copy','Copia didascalia','copy',id)+action('author','Vedi account','user',id);
+    +action('copy','Copia link','copy',id)+(findPost(id).type==='account'?action('add','Aggiungi al feed','plus',id):action('edit-link','Modifica link','edit',id)+action('delete-link','Elimina dal feed','trash',id));
   popup.hidden=false;
   const b=btn.getBoundingClientRect();
   const w=popup.offsetWidth, h=popup.offsetHeight;
@@ -174,7 +206,7 @@ function save(id) {
   if(page==='collezione'||filters.hide) {
     renderBar();results();
   } else {
-    const btn=$('[data-post="'+id+'"] .save');
+    const btn=$('[data-item="'+id+'"] .save');
     if (btn) {
       btn.setAttribute('aria-pressed',saved);
       btn.title=saved?'Rimuovi dai salvati':'Salva in Collezione';
@@ -191,7 +223,7 @@ function organize(id) {
   show('Organizza in raccolte',`<form id="organize" class="fields" data-id="${id}">
     <div class="folder-checks">${data.folders.map(f=>`<label class="check"><input type="checkbox" name="keys" value="${esc(f.key)}" ${f.ids.includes(id)?'checked':''}>${icon('folder',18)}${esc(f.name)}</label>`).join('')}</div>
     <label>Nuova raccolta<input name="name" placeholder="Nome della raccolta" maxlength="35"></label>
-    <p class="muted">Il contenuto rimane anche in Tutti i salvati.</p>
+    <p class="muted">Il salvataggio rimane anche in Tutti i salvati.</p>
     <button class="primary">Salva</button></form>`);
 }
 function editFolder(edit=false) {
@@ -200,42 +232,53 @@ function editFolder(edit=false) {
     <label>Nome della raccolta<input name="name" value="${esc(f?.name??'')}" placeholder="Es. Idee per i reel" maxlength="35" autofocus required></label>
     <div class="btns">${f?action('delete-folder','Elimina','trash','','danger'):''}<button class="primary">${f?'Salva':'Crea raccolta'}</button></div></form>`);
 }
-function sources(id) {
-  const people=[...new Map(posts.map(p=>[p.creator,p])).values()];
-  const header=id?findPost(id):null;
-  const items=header?[header]:people;
-  show(header?'Account':'Account del feed',`<div class="sources">${items.map(p=>`<button class="row" data-action="filter-account" data-id="${p.id}">${avatar(p.creator)}<span>@${esc(p.handle)}<small>${esc(p.niche)} · ${esc(p.sub)}</small></span>${icon('next',19)}</button>`).join('')}</div>
-  ${header?action('filter-account','Vedi tutti i contenuti','grid',id,'primary'):''}`);
-}
 function editNote(id) {
-  show('Nota personale',`<form class="fields" id="note" data-id="${id}"><label>Appunti sul contenuto<textarea name="note" rows="5" maxlength="1500" placeholder="Cosa vuoi ricordare?" autofocus>${esc(data.notes[id]??'')}</textarea></label><button class="primary">Salva nota</button></form>`);
+  show('Nota personale',`<form class="fields" id="note" data-id="${id}"><label>Appunti<textarea name="note" rows="5" maxlength="1500" placeholder="Cosa vuoi ricordare?" autofocus>${esc(data.notes[id]??'')}</textarea></label><button class="primary">Salva nota</button></form>`);
 }
 function account() {
-  show('Il mio account',`<form class="fields" id="account"><label>Nome visualizzato<input name="name" required maxlength="42" value="${esc(data.name)}"></label><p class="muted">Profilo demo. Il nome, le raccolte e le note restano in questo browser.</p><button class="primary">Salva</button></form>`);
+  show('Il mio spazio',`<form class="fields" id="account"><label>Nome visualizzato<input name="name" required maxlength="42" value="${esc(data.name)}"></label><p class="muted">Nome, raccolte, link e note restano in questo browser.</p><button class="primary">Salva</button></form>`);
 }
-function help() {
+function help(){
   show('Supporto',`<div class="help">
-    <details open><summary>Come funziona il feed?</summary><p>Scegli Reels o Post. Imposta nicchia, periodo e ordine, poi premi Applica. Il pulsante con i cursori apre i filtri per account, lingua e interazioni.</p></details>
-    <details><summary>Come salvo un contenuto?</summary><p>Usa il segnalibro sotto la foto. Dal menu con i tre puntini puoi aggiungere una nota o assegnare il contenuto a più raccolte.</p></details>
-    <details><summary>Da dove arrivano i dati?</summary><p>Questa anteprima usa copertine, profili e statistiche di esempio. Non è collegata a Instagram. I reel mostrano solo la copertina.</p></details>
-    <details><summary>Quali scorciatoie posso usare?</summary><p>Premi / per cercare, Esc per chiudere e i tasti freccia per scorrere le anteprime.</p></details>
+    <details open><summary>Come trovo un profilo?</summary><p>Cerca il nome, @account o un argomento. Scegli nicchia e paese, poi premi Applica. Il pulsante con i cursori apre i filtri per lingua, profilo e follower.</p></details>
+    <details><summary>Come vedo i reel?</summary><p>Il pulsante Reel apre la sezione del profilo su Instagram. Per salvare un singolo contenuto, copia il link da Instagram e usa “Aggiungi al feed” dal menu del profilo. Le statistiche sono facoltative.</p></details>
+    <details><summary>Dove ritrovo i miei contenuti?</summary><p>Usa il segnalibro per aggiungere un profilo o un link alla Collezione. Dal menu puoi scrivere una nota o assegnare più raccolte. I dati rimangono solo in questo browser e si perdono se ne cancelli i dati.</p></details>
+    <details><summary>Quali scorciatoie posso usare?</summary><p>Premi / per cercare, Esc per chiudere e le frecce per scorrere le schede. Scrivi un numero di pagina e premi Invio per spostarti direttamente.</p></details>
+    ${action('sources','Fonti e date','layers','','secondary')}
   </div>`);
 }
-async function copyCaption(id) {
-  const text=findPost(id).caption;
+function sources(){
+  const ref=(url,name)=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${name}</a>`;
+  show('Fonti e date',`<div class="help credits">
+    <p>Catalogo del 23 dicembre 2026. I profili possono cambiare nome o diventare privati. La disponibilità su Instagram non è verificata in tempo reale.</p>
+    <p>Le nicchie sono classificazioni editoriali. Paese e lingua sono indicativi e non descrivono il pubblico.</p>
+    <p>Follower da ${ref('https://fastsocial.co/most-followed-instagram-accounts','FastSocial Top Charts')}, rilevati dal 29 settembre al 22 dicembre 2026. Apri una scheda per vedere il valore preciso e la data. Le misure mancanti vengono omesse.</p>
+    <p>Dati selezionati, uniti e riclassificati da FastSocial e ${ref('https://www.openhistorymap.org/creators/','Open History Map')} con licenza ${ref('https://creativecommons.org/licenses/by/4.0/','CC BY 4.0')}. Altri profili da Wikidata tramite ${ref('https://github.com/siddheshpanditt/InfluenceHub','InfluenceHub')} di Siddhesh Pandit (${ref('assets/catalog/InfluenceHub-LICENSE.txt','MIT')}) e da segnalazioni editoriali.</p>
+    ${full?'<p><b>Catalogo riservato</b> · Per la valutazione interna include anche riferimenti da KarpelesLab, Creatodex, Feedspot, StarNgage e altre directory. La selezione di 500 include 20 profili per nicchia. Conserva il link riservato per rientrare.</p>':''}
+    <p>Il mio feed contiene i link e le statistiche che inserisci in questo browser. Viralfeedy non è affiliato a Instagram.</p>
+  </div>`);
+}
+async function copyLink(id){
+  const p=findPost(id),text=p.url||profileURL(p);
   hidePopup(true);
-  try {await navigator.clipboard.writeText(text);notify('Didascalia copiata')}
-  catch {show('Copia didascalia',`<textarea rows="4" readonly>${esc(text)}</textarea>`);$('textarea',dialog).select()}
+  try{await navigator.clipboard.writeText(text);notify('Link copiato')}
+  catch{show('Copia link',`<textarea rows="3" readonly>${esc(text)}</textarea>`);$('textarea',dialog).select()}
 }
 
 function setLayout(layout) {
   data.layout=layout;store();shell();results();
 }
-function setFormat(type) {
-  const wasFolded=folded;
-  draft={...draft,type};
+function setFormat(value) {
+  readDraft();
+  if(page==='feed')draft.type=value;
+  else draft.country=value;
   applyFilters();
-  if(!wasFolded&&mobile.matches) {folded=false;renderBar()}
+}
+function selectPage(n){
+  pageNo=n;
+  results();
+  $('#active').scrollIntoView({block:'start'});
+  $('#results .profile')?.focus({preventScroll:true});
 }
 const actions={
   menu:()=>openMenu(true), 'close-menu':()=>openMenu(false),
@@ -245,26 +288,37 @@ const actions={
   'change-layout':()=>setLayout(data.layout==='list'?'grid':'list'),
   fold:()=>{folded=!folded;draft={...filters};renderBar();results()},
   format:(_,btn)=>setFormat(btn.dataset.value),
-  advanced:()=>{readDraft();show('Altri filtri',advanced(posts,draft))},
-  'clear-extra':()=>{for(const field of $$('#advanced input, #advanced select'))field.value=''},
-  reset,clear:()=>{query.value='';shell();results();query.focus()},
-  save,organize,account,help,copy:copyCaption, note:editNote,
+  advanced:()=>{readDraft();show('Altri filtri',advanced(index,draft,page==='feed',full))},
+  'clear-extra':()=>{for(const field of $$('#advanced input, #advanced select')){if(field.type==='checkbox')field.checked=false;else field.value=''}},
+  reset,clear:()=>{query.value='';pageNo=0;shell();results();query.focus()},
+  save,organize,account,help,sources,copy:copyLink, note:editNote,
   close:()=>dialog.close(), more:(id,btn)=>more(btn,id), detail:id=>showDetail(findPost(id)),
-  next:()=>step(1), prev:()=>step(-1), author:sources,sources:()=>sources(),
-  'filter-account':id=>{
-    filters={...defaultFilters,type:'',account:findPost(id).handle,days:'0'};
-    if(dialog.open)dialog.close();
-    go('feed');
+  next:()=>step(1), prev:()=>step(-1),
+  'page-prev':()=>selectPage(Math.max(0,pageNo-1)), 'page-next':()=>selectPage(pageNo+1),
+  related:id=>{
+    const p=findPost(id);
+    applied.esplora={...defaultFilters,niche:p.niche,sub:p.sub};
+    go('esplora');
   },
-  home:()=>{filters={...defaultFilters};go('feed')},
-  folder:(_,btn)=>{folder=btn.dataset.key;query.value='';render()},
+  add:id=>show('Aggiungi al feed',linkForm(findPost(id))),
+  'edit-link':id=>show('Modifica link',linkForm(findPost(id),findPost(id))),
+  'delete-link':id=>show('Elimina link','<p>Rimuovere il link dal feed, dalle raccolte e dalle note su questo dispositivo?</p><div class="btns">'+action('close','Annulla','','','secondary')+action('confirm-link','Elimina','trash',id,'danger')+'</div>'),
+  'confirm-link':id=>{
+    data.links=data.links.filter(p=>p.id!==id);
+    removeItem(data,id);delete data.notes[id];refreshLinks();store();dialog.close();render();notify('Link eliminato');
+  },
+  leave:()=>{forgetAccess();location.replace(location.pathname+location.search+'#esplora');location.reload()},
+  home:()=>{applied.esplora=defaultFilters;go('esplora')},
+  sample:()=>{draft={...filters,sample:!filters.sample};applyFilters()},
+  folder:(_,btn)=>{folder=btn.dataset.key;pageNo=0;query.value='';render()},
   'new-folder':()=>editFolder(), 'edit-folder':()=>editFolder(true),
   'delete-folder':()=>show('Elimina raccolta',`<p>Vuoi eliminare “${esc(activeFolder().name)}”? I contenuti rimarranno in Tutti i salvati.</p><div class="btns">${action('close','Annulla','','','secondary')}${action('confirm-delete','Elimina','trash','','danger')}</div>`),
   'confirm-delete':()=>{data.folders=data.folders.filter(f=>f.key!==folder);folder='all';store();dialog.close();render();notify('Raccolta eliminata')},
-  load:()=>{pageSize+=12;results()}
+  retry:()=>location.reload()
 };
 document.addEventListener('click',e=>{
   const btn=e.target.closest('[data-action]');
+  if(!data){if(btn?.dataset.action==='retry')location.reload();return}
   if (!popup.hidden&&!popup.contains(e.target)&&popupButton!==btn) hidePopup();
   if(e.target.closest('a[href^="#"]')) {
     openMenu(false);
@@ -273,14 +327,14 @@ document.addEventListener('click',e=>{
   if(!btn)return;
   lastFocus=btn;
   if(toast.contains(btn))toast.hidden=true;
-  actions[btn.dataset.action]?.(Number(btn.dataset.id),btn);
+  actions[btn.dataset.action]?.(btn.dataset.id,btn);
 });
 
 document.addEventListener('change',e=>{
   if(!e.target.closest('#filters'))return;
   readDraft();
   if(e.target.name==='niche')draft.sub='';
-  if(e.target.name==='sub' && draft.sub)draft.niche=posts.find(p=>p.sub===draft.sub).niche;
+  if(e.target.name==='sub' && draft.sub)draft.niche=index.topics.get(draft.sub);
   const name=e.target.name;
   renderBar();
   $('#filters').elements.namedItem(name)?.focus({preventScroll:true});
@@ -290,8 +344,26 @@ document.addEventListener('submit',e=>{
   const form=e.target, fields=new FormData(form);
   const values=Object.fromEntries(fields);
   if(form.id==='filters'){readDraft();applyFilters();return}
+  if(form.id==='page-form'){
+    selectPage(Math.max(0,Math.min(Math.ceil(current.length/pageSize)-1,+values.page-1)));return;
+  }
+  if(form.id==='link-form'){
+    const msg=$('#link-error');
+    try{
+      const post=linkRecord(values,index.byId);
+      const previous=form.dataset.id;
+      if(previous&&previous!==post.id)throw new Error('Per cambiare contenuto aggiungi un nuovo link.');
+      if(!previous&&linkMap.has(post.id))throw new Error('Questo link è già nel tuo feed.');
+      if(previous)data.links=data.links.map(p=>p.id===post.id?post:p);
+      else data.links.unshift(post);
+      refreshLinks();store();dialog.close();
+      if(previous){render();notify('Link aggiornato')}
+      else{applied.feed=feedDefaults;go('feed');notify('Link aggiunto al feed')}
+    }catch(err){msg.hidden=false;msg.textContent=err.message}
+    return;
+  }
   if(form.id==='advanced'){
-    draft={...draft,...values};dialog.close();applyFilters();return;
+    draft={...draft,...values,measured:fields.has('measured'),sample:fields.has('sample')};dialog.close();applyFilters();return;
   }
   const name=values.name?.trim();
   if(values.name!==undefined) {
@@ -303,7 +375,7 @@ document.addEventListener('submit',e=>{
       input.reportValidity();input.oninput=()=>input.setCustomValidity('');return;
     }
   }
-  const id=Number(form.dataset.id);
+  const id=form.dataset.id;
   if(form.id==='note'){
     if(values.note.trim())data.notes[id]=values.note.trim();else delete data.notes[id];
   }
@@ -316,7 +388,7 @@ document.addEventListener('submit',e=>{
       else{
         const key='f'+Date.now();
         data.folders.push({key,name,ids:[]});
-        if(form.id==='folder-form') {folder=key;query.value=''}
+        if(form.id==='folder-form') {folder=key;pageNo=0;query.value=''}
         else keys.push(key);
       }
     }
@@ -329,13 +401,14 @@ document.addEventListener('submit',e=>{
 });
 
 $('#search').addEventListener('click', e=>{if(!e.target.closest('button'))query.focus()});
-query.addEventListener('input',()=>{pageSize=12;shell();results()});
+query.addEventListener('input',()=>{if(!data)return;pageNo=0;shell();results()});
 query.addEventListener('keydown',e=>{if(e.key==='Enter')query.blur()});
-window.addEventListener('hashchange',route);
+window.addEventListener('hashchange',()=>{if(data)route()});
 window.addEventListener('resize',()=>hidePopup());
 window.addEventListener('scroll',()=>hidePopup(),{passive:true});
-mobile.addEventListener('change',()=>{openMenu(false);folded=mobile.matches;renderBar();results()});
+mobile.addEventListener('change',()=>{if(!data)return;openMenu(false);folded=mobile.matches;renderBar();results()});
 document.addEventListener('keydown',e=>{
+  if(!data)return;
   if(e.key==='Escape'){
     if(!popup.hidden){hidePopup(true);return}
     if(document.body.classList.contains('menu-open'))openMenu(false);
@@ -356,5 +429,17 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('focusin',e=>{if(!popup.hidden&&!popup.contains(e.target)&&!popupButton?.contains(e.target))hidePopup()});
 for(const node of $$('[data-icon]')) node.innerHTML=icon(node.dataset.icon);
-if(location.hash==='#main')history.replaceState(null,'',location.pathname+location.search);
-route();
+async function boot(){
+  const catalog=await fetchCatalog();
+  full=catalog.full;denied=catalog.denied;
+  index=prepareCatalog(catalog.items);
+  data=loadWorkspace(index.byId,full);
+  refreshLinks();
+  if(location.hash==='#main')history.replaceState(null,'',location.pathname+location.search);
+  route();
+  if(denied)show('Accesso al catalogo','<p>Il catalogo pubblico è disponibile. Riapri il link riservato originale in un browser aggiornato per accedere alla selezione completa.</p>');
+}
+boot().catch(()=>{
+  data=null;
+  $('#results').innerHTML='<div class="empty"><h2>Impossibile caricare i profili</h2><p>Controlla la connessione e riprova.</p>'+action('retry','Ricarica','','','primary')+'</div>';
+});

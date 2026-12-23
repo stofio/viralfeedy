@@ -7,7 +7,7 @@ import { extname } from 'node:path';
 import { Script } from 'node:vm';
 import { strict as assert } from 'node:assert';
 
-const types = {'.webp':'image/webp','.woff2':'font/woff2','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8',
+const types = {'.bin':'application/octet-stream','.json':'application/json; charset=utf-8','.woff2':'font/woff2','.svg':'image/svg+xml','.txt':'text/plain; charset=utf-8',
   '.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'};
 const read = path => readFileSync('dist/'+path,'utf8');
 const urls = new Map(), entries = [];
@@ -17,7 +17,7 @@ function add(path,raw) {
   const name = path.replaceAll('/','-').replace(/^assets-/,'');
   const hash = createHash('sha256').update(raw).digest('hex').slice(0,16);
   const key = hash+'-'+name;
-  const zip = /\.(js|css|txt|svg)$/.test(path);
+  const zip = /\.(js|css|txt|svg|json)$/.test(path);
   const encoded = (zip ? gzipSync(raw,{level:9}) : raw).toString('base64');
   entries.push(`        '${key}' => ['${mime}', ${zip?'true':'false'}, '${encoded}'],`);
   urls.set(path,'?asset='+key);
@@ -40,18 +40,16 @@ assert.ok(!css.includes('../assets/'));
 const styleUrl = add('site.css',Buffer.from(css));
 
 // Link the six ES modules in dependency order. New imports must be listed here.
-const order = ['demo','icons','model','store','views','app'];
+const order = ['catalog','icons','model','store','views','app'];
 const files = order.map((name,index) => {
   const source = read('js/'+name+'.js');
   for(const match of source.matchAll(/^import .* from '\.\/(\w+)\.js';$/gm)){
     assert.ok(order.slice(0,index).includes(match[1]), 'Missing dependency '+match[1]);
   }
-  return source.replace(/^import .*;$/gm,'').replace(/^export (?=const |function )/gm,'');
+  return source.replace(/^import .*;$/gm,'').replace(/^export (?=const |function |async function )/gm,'');
 });
-const media = Object.fromEntries([...urls].filter(([k])=>k.endsWith('.webp')));
-const code = files.join('\n').replace(/\`assets\/(profiles|posts)\/\$\{id\}\.webp\`/g,s=>'mediaURL['+s+']');
-const js = 'const mediaURL = '+JSON.stringify(media)+';\n'+code;
-assert.equal((code.match(/mediaURL\[/g)||[]).length,2);
+const js = files.join('\n').replace(/'(assets\/[\w.\/-]+)'/g,(_,path)=>"'"+asset(path)+"'");
+assert.ok(!js.includes('assets/'));
 new Script('"use strict";\n'+js);
 const scriptUrl=add('app.js',Buffer.from(js));
 const html=base
@@ -59,9 +57,10 @@ const html=base
   .replace('<script type="module" src="js/app.js"></script>',`<link rel="stylesheet" href="${styleUrl}">\n  <script type="module" src="${scriptUrl}"></script>`)
   .replace(/(src|href)="(assets\/[^"]+)"/g,(_,attr,path)=>attr+'="'+asset(path)+'"');
 assert.ok(html.includes('<title>Viralfeedy</title>') && !html.includes('assets/'));
-const template = readFileSync('tools/entry.php.in','utf8');
+const init=html.match(/<script>(.*?)<\/script>/s)[1];
+const template = readFileSync('tools/entry.php.in','utf8').replace('HTML_INIT_HASH',createHash('sha256').update(init).digest('base64'));
 const php = template.replace('    // ASSETS',()=>entries.sort().join('\n')).replace('<!-- HTML -->',()=>html);
 mkdirSync('public',{recursive:true});
-writeFileSync('public/index.php',php);
+writeFileSync('public/index.php',php.trimEnd()+'\n');
 console.log(`${urls.size} assets · ${Buffer.byteLength(html)} bytes HTML · ${gzipSync(css).length} bytes CSS · ${gzipSync(js).length} bytes JS (gzip)`);
 
