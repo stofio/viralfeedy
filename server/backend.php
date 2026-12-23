@@ -83,7 +83,7 @@ function vfAdmin(PDO $db):void {
     $stats=$db->query('SELECT COUNT(*) monitored,COUNT(last_ok) synced,COUNT(error) errors,SUM(due<=NOW()) waiting FROM vf_monitor')->fetch();
     $posts=$db->query('SELECT COUNT(*) FROM vf_post')->fetchColumn();
     $nonce=base64_encode(random_bytes(18));
-    header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; form-action 'self' https://www.facebook.com; frame-ancestors 'none'; base-uri 'none'");
+    header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     echo '<!doctype html><html lang="it"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Viralfeedy · Admin</title><style nonce="'.$nonce.'">
     *{box-sizing:border-box}body{margin:auto;max-width:1320px;padding:3vw;background:#f5f7f8;color:#172b32;font:14px/1.55 system-ui}
     header,nav,section,form{display:flex;gap:10px;flex-wrap:wrap;align-items:center}header{justify-content:space-between}

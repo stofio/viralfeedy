@@ -18,3 +18,8 @@ try{
     vfVault([]);assert(vfVault()===[]);
     echo "Meta storage and preview passed\n";
 }finally{@unlink($dir.'/connection.v1');@rmdir($dir);}
+
+$_SESSION=['meta_ids'=>['app'=>'12345','config'=>'67890'],'oauth'=>['secret'=>'never-show-this']];
+ob_start();vfMetaPage('csrf','nonce');$pending=ob_get_clean();
+assert(str_contains($pending,'value="12345"') && str_contains($pending,'value="67890"'));
+assert(str_contains($pending,'Riprendi su Meta') && !str_contains($pending,'never-show-this'));
