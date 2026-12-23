@@ -1,24 +1,6 @@
 <?php
 function vfFetch(string $handle):array{
-    $version=getenv('VF_GRAPH_VERSION');
-    $id=getenv('VF_IG_ID');
-    if(!preg_match('/^v[0-9]+\.0$/D',$version)||!ctype_digit($id)||!getenv('VF_TOKEN'))throw new RuntimeException('Configurazione Meta assente');
-    $fields="business_discovery.username($handle){id,username,followers_count,profile_picture_url,media.limit(25){id,caption,media_type,media_product_type,permalink,media_url,thumbnail_url,timestamp,comments_count,like_count,view_count}}";
-    $http=curl_init("https://graph.facebook.com/$version/$id?fields=".rawurlencode($fields));
-    $quota=null;
-    curl_setopt_array($http,[CURLOPT_HTTPHEADER=>['Authorization: Bearer '.getenv('VF_TOKEN')],CURLOPT_TIMEOUT=>25,CURLOPT_RETURNTRANSFER=>true,
-        CURLOPT_HEADERFUNCTION=>function($c,$line)use(&$quota){
-            if(stripos($line,'x-app-usage:')===0){
-                $u=json_decode(substr($line,12),true);
-                if($u)$quota=min(100,max(array_map('intval',$u)));
-            }
-            return strlen($line);
-        }]);
-    $body=json_decode((string)curl_exec($http),true);
-    $data=$body['business_discovery']??[];
-    if(!isset($data['id'])||strtolower($data['username']??'')!==$handle)
-        throw new RuntimeException('Meta '.(int)($body['error']['code']??0),(int)($body['error']['code']??0));
-    return [$data,$quota];
+    return vfDiscover(vfVault(),$handle);
 }
 function vfRun(PDO $db,callable $fetch):void{
     if(!$db->query("SELECT GET_LOCK('vf_worker',0)")->fetchColumn())return;
@@ -70,6 +52,6 @@ function vfRun(PDO $db,callable $fetch):void{
     }
 }
 if(PHP_SAPI==='cli' && ($argv[1]??'')==='sync'){
-    if(!getenv('VF_TOKEN')||!getenv('VF_IG_ID')||!getenv('VF_GRAPH_VERSION')||!extension_loaded('curl'))exit(2);
+    if(empty(vfVault()['id']))exit(2);
     vfRun(vfDb(),'vfFetch');exit;
 }

@@ -59,7 +59,7 @@ const html=base
 assert.ok(html.includes('<title>Viralfeedy</title>') && !html.includes('assets/'));
 const init=html.match(/<script>(.*?)<\/script>/s)[1];
 const template = readFileSync('tools/entry.php.in','utf8').replace('HTML_INIT_HASH',createHash('sha256').update(init).digest('base64'));
-const backend=['backend','worker','routes'].map(n=>readFileSync('server/'+n+'.php','utf8').replace('<?php','').replace('declare(strict_types=1);','')).join('\n');
+const backend=['backend','meta','worker','routes'].map(n=>readFileSync('server/'+n+'.php','utf8').replace('<?php','').replace('declare(strict_types=1);','')).join('\n');
 const php = template.replace('// BACKEND',()=>backend).replace('    // ASSETS',()=>entries.sort().join('\n')).replace('<!-- HTML -->',()=>html);
 mkdirSync('public',{recursive:true});
 writeFileSync('public/index.php',php.trimEnd()+'\n');

@@ -66,8 +66,9 @@ function vfAction(PDO $db,string $action,array $ids,int $niche):void {
 function vfHtml($s):string{return htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function vfAdmin(PDO $db):void {
     session_name('vfadmin');
-    if(!session_start(['cookie_secure'=>true,'cookie_httponly'=>true,'cookie_samesite'=>'Strict','use_strict_mode'=>1]))throw new RuntimeException();
+    if(!session_start(['cookie_secure'=>true,'cookie_httponly'=>true,'cookie_samesite'=>'Lax','use_strict_mode'=>1]))throw new RuntimeException();
     $token=$_SESSION['csrf']??=bin2hex(random_bytes(24));
+    if(($_GET['tab']??'')==='meta')vfMetaFlow($db,$token);
     $message='';
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!hash_equals($token,(string)($_POST['csrf']??''))){http_response_code(403);exit;}
@@ -82,7 +83,7 @@ function vfAdmin(PDO $db):void {
     $stats=$db->query('SELECT COUNT(*) monitored,COUNT(last_ok) synced,COUNT(error) errors,SUM(due<=NOW()) waiting FROM vf_monitor')->fetch();
     $posts=$db->query('SELECT COUNT(*) FROM vf_post')->fetchColumn();
     $nonce=base64_encode(random_bytes(18));
-    header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; form-action 'self' https://www.facebook.com; frame-ancestors 'none'; base-uri 'none'");
     echo '<!doctype html><html lang="it"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Viralfeedy · Admin</title><style nonce="'.$nonce.'">
     *{box-sizing:border-box}body{margin:auto;max-width:1320px;padding:3vw;background:#f5f7f8;color:#172b32;font:14px/1.55 system-ui}
     header,nav,section,form{display:flex;gap:10px;flex-wrap:wrap;align-items:center}header{justify-content:space-between}
@@ -97,9 +98,10 @@ function vfAdmin(PDO $db):void {
         echo "<article><small>$k</small><strong>$v</strong></article>";
     echo '</section><main><form method=post><input type=hidden name=csrf value="'.$token.'"><b>Worker · '.($control['paused']?'In pausa':'Abilitato').'</b> Ultimo segnale UTC '.vfHtml($control['heartbeat']??'mai').' · Quota Meta '.vfHtml(isset($control['quota'])?$control['quota'].'%':'non rilevata').' <button name=do>'.($control['paused']?'Riprendi':'Pausa').'</button></form></main><nav>';
     $tab=$_GET['tab']??'pilot';
-    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro'] as $k=>$label)
+    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API'] as $k=>$label)
         echo '<a class="'.($tab===$k?'on':'').'" href="?admin&tab='.$k.'">'.$label.' '.($counts[$k]??'').'</a>';
     echo '</nav><main><b>'.vfHtml($message).'</b>';
+    if($tab==='meta'){vfMetaPage($token,$nonce);return;}
     if($tab==='logs'||$tab==='posts'){
         $sql=$tab==='logs'?'SELECT created,handle,action,detail FROM vf_event LEFT JOIN vf_account ON account=vf_account.id ORDER BY vf_event.id DESC LIMIT 100':'SELECT published,handle,format,likes,views,comments,score FROM vf_post JOIN vf_account ON account=vf_account.id ORDER BY published DESC LIMIT 100';
         echo '<h3>Ultimi 100 · UTC</h3>';
