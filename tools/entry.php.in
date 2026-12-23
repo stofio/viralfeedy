@@ -19,10 +19,9 @@ if (isset($_GET['asset'])) {
     }
     [$type, $gzipped, $encoded] = $assets[$key];
     header('Content-Type: ' . $type);
-    header('Cache-Control: public, max-age=31536000, immutable');
     $body = base64_decode($encoded, true);
     if ($gzipped) {
-        header('Vary: Accept-Encoding');
+        header('Vary: Authorization, Accept-Encoding');
         $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '';
         if (preg_match('/(?:^|,)\s*gzip\s*(?:,|$)/i', $accept)) {
             header('Content-Encoding: gzip');
@@ -36,6 +35,5 @@ if (isset($_GET['asset'])) {
 }
 
 header('Content-Type: text/html; charset=utf-8');
-header('Cache-Control: no-cache');
 ?>
 <!-- HTML -->
