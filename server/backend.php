@@ -65,8 +65,6 @@ function vfAction(PDO $db,string $action,array $ids,int $niche):void {
 }
 function vfHtml($s):string{return htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function vfAdmin(PDO $db):void {
-    session_name('vfadmin');
-    if(!session_start(['cookie_secure'=>true,'cookie_httponly'=>true,'cookie_samesite'=>'Lax','use_strict_mode'=>1]))throw new RuntimeException();
     $token=$_SESSION['csrf']??=bin2hex(random_bytes(24));
     if(isset($_GET['manual']))vfManual($db,$token);
     if(($_GET['tab']??'')==='meta')vfMetaFlow($db,$token);
@@ -94,7 +92,7 @@ function vfAdmin(PDO $db):void {
     button,select{cursor:pointer}button:hover,nav a:hover,.on{background:#133932;color:white}b{color:#00765c}
     div{overflow:auto;width:100%}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}td,th{padding:12px;border-bottom:1px solid #ecedef}
     th{color:#597078;font-size:12px}input[type=checkbox]{accent-color:#008765;width:17px;height:17px}.scroll{overflow:auto}.scroll img{object-fit:cover;border-radius:6px}</style>
-    <header><h2>viralfeedy <b> / Admin</b></h2><a href="/">Apri sito ↗</a></header><section>';
+    <header><h2>viralfeedy <b> / Admin</b></h2><a href="?security">Sicurezza · Esci</a><a href="/">Apri sito ↗</a></header><section>';
     foreach(['Attivi'=>['active',$counts['active']??0],'Monitorati'=>['monitored',$stats['monitored'].' / 50'],'Sincronizzati'=>['synced',$stats['synced']],'Post visibili'=>['totalPosts',$posts],'Errori'=>['failed',$stats['errors']]] as $k=>[$key,$v])
         echo "<article><small>$k</small><strong id='$key'>$v</strong></article>";
     echo '</section>';

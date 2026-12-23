@@ -1,20 +1,18 @@
 <?php
 header('Cache-Control: private, no-store');
-header('Vary: Authorization');
+header('Vary: Cookie');
 header('X-Robots-Tag: noindex, nofollow, noarchive');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Strict-Transport-Security: max-age=31536000');
 
 // Private beta. Keep this before all handlers, including data and embedded files.
-$hash=getenv('VF_ADMIN_HASH');
-$allowed=$hash && getenv('VF_DIRECTORY') && ($_SERVER['PHP_AUTH_USER']??'')==='admin'
-    && password_verify($_SERVER['PHP_AUTH_PW']??'',$hash);
-unset($hash);
+ini_set('display_errors','0');
+try{$allowed=vfAccess();}catch(Throwable $e){http_response_code(503);exit('Accesso non disponibile');}
 if(!$allowed){
     foreach(['login','admin','directory','posts','asset'] as $route){
         if(isset($_GET[$route])){
-            header('WWW-Authenticate: Basic realm="Viralfeedy"');
+
             http_response_code(401);
             exit;
         }

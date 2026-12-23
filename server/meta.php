@@ -3,14 +3,15 @@ const VF_META_URL='https://viralfeedy.com/?admin&tab=meta';
 const VF_META_CALLBACK='https://viralfeedy.com/?admin&tab=meta&callback=1';
 const VF_GRAPH='v27.0';
 
-function vfVault(?array $write=null):array {
+function vfVault(?array $write=null,bool|string $slot=false):array {
     $secret=getenv('VF_META_KEY') ?: getenv('VF_PASS');
     if(strlen((string)$secret)<32 || !function_exists('sodium_crypto_secretbox'))throw new RuntimeException();
     $key=hash_hkdf('sha256',$secret,32,'viralfeedy/meta/v1');
     $root=getenv('VF_META_DIR') ?: '/var/lib/php/sessions/viralfeedy-meta';
     if(!is_dir($root) && !@mkdir($root,0700) && !is_dir($root))throw new RuntimeException();
     if(is_link($root)|| (fileperms($root)&0077) || !is_writable($root))throw new RuntimeException();
-    $file=$root.'/connection.v1';
+    $file=$root.match($slot){true=>'/auth.v1','attempts'=>'/attempts.v1',default=>'/connection.v1'};
+    if($slot)$key=hash_hkdf('sha256',$key,32,basename($file));
     if($write!==null){
         $nonce=random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
         $data=$nonce.sodium_crypto_secretbox(json_encode($write,JSON_THROW_ON_ERROR),$nonce,$key);

@@ -21,7 +21,7 @@ if (isset($_GET['asset'])) {
     header('Content-Type: ' . $type);
     $body = base64_decode($encoded, true);
     if ($gzipped) {
-        header('Vary: Authorization, Accept-Encoding');
+        header('Vary: Cookie, Accept-Encoding');
         $accept = $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '';
         if (preg_match('/(?:^|,)\s*gzip\s*(?:,|$)/i', $accept)) {
             header('Content-Encoding: gzip');
