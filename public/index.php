@@ -1032,7 +1032,7 @@ function vfTestStep(array &$r,PDO $db):void{
     if(empty($cfg['id'])||empty($cfg['token'])){$r['status']='failed';$r['reason']='Collega Instagram API.';return;}
     $cursor=$history?$r['cursor']:null;
     if($cursor!==null&&!preg_match('/^[A-Za-z0-9_\-+=\/.]{1,2048}$/D',$cursor)){$r['status']='failed';$r['reason']='Formato cursore inatteso; nessuna richiesta inviata.';return;}
-    if($job['kind']!=='field'&&($r['matrix']['media_product_type']['status']??null)==='returned')$job['fields'].=',media_product_type';
+    if(($job['field']??'')!=='media_product_type'&&($r['matrix']['media_product_type']['status']??null)==='returned')$job['fields'].=',media_product_type';
     if($history&&($r['matrix']['view_count']['status']??null)==='returned')$job['fields'].=',view_count';
     $fields='business_discovery.username('.$r['handle'].'){id,username,followers_count,media_count,media.limit('.$limit.')'.($cursor!==null?'.after('.$cursor.')':'').'{'.$job['fields'].'}}';
     $before=$GLOBALS['vfCalls']??0;$start=microtime(true);
@@ -1095,7 +1095,7 @@ function vfTestStep(array &$r,PDO $db):void{
         $r['requests']+=(($GLOBALS['vfCalls']??0)-$before);$after=vfBudget($db);$entry['usage_after']=$after['usage']??[];
         $r['results'][]=$entry;$r['next_at']=max($r['next_at'],time()+$r['delay']);
         if($r['status']==='running'&&$r['index']>=count($r['plan'])){$r['status']='complete';if(!$r['reason'])$r['reason']='Test terminati.';}
-        if($r['status']==='running'&&($after['wait']||(($after['stamp']??null)&&strtotime($after['stamp'].' UTC')>time()-3600&&vfTestPeak($after['usage']??[]) >= $r['threshold']))){$r['status']='paused';$r['reason']='Soglia utilizzo raggiunta.';}
+        if($r['status']==='running'&&($after['wait']||(($after['stamp']??null)&&strtotime($after['stamp'].' UTC')>time()-3600&&vfTestPeak($after['usage']??[]) >= $r['threshold']))){$r['status']='paused';$r['reason']=$after['wait']?'Pausa limite locale / Meta: '.(int)$after['wait'].' s.':'Soglia utilizzo raggiunta.';}
     }
 }
 function vfTestRetain(PDO $db,array $r):int{
@@ -1129,7 +1129,8 @@ function vfTestEndpoint(PDO $db,string $csrf):never{
         elseif($op==='resume'&&in_array($s['run']['status']??'',['stopped','paused','running'],true)){
             if($s['run']['status']!=='running'){$s['run']['status']='running';$s['run']['reason']='';$s['run']['deadline']=time()+vfTestInt($_POST['seconds']??null,600,30,3600);
             $s['run']['max_requests']=$s['run']['requests']+vfTestInt($_POST['requests']??null,25,1,40);
-            $s['run']['max_posts']=min(10000,max($s['run']['max_posts'],vfTestInt($_POST['posts']??null,5000,1,10000)));}
+            $s['run']['max_posts']=min(10000,max($s['run']['max_posts'],vfTestInt($_POST['posts']??null,5000,1,10000)));$s['run']['delay']=vfTestInt($_POST['delay']??null,6,2,120);
+            $i=$s['run']['index'];if(($s['run']['plan'][$i]['kind']??'')==='history')$s['run']['plan'][$i]['limit']=vfTestInt($_POST['size']??null,100,1,500);}
         }elseif($op==='step'&&isset($s['run']))vfTestStep($s['run'],$db);
         elseif($op==='retain'){
             if(($_POST['confirm']??'')!=='RETAIN'||empty($s['run']['metadata']))throw new DomainException('Conferma esplicita richiesta.');
