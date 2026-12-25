@@ -16,10 +16,11 @@ function vfTestStart(array $p):array{
     $h=strtolower(ltrim(trim((string)($p['handle']??'')),'@'));
     if(!preg_match('/^(?!.*\.\.)(?!\.)[a-z0-9._]{1,30}(?<!\.)$/D',$h))throw new DomainException('Username non valido.');
     $mode=(string)($p['mode']??'');
-    if(!in_array($mode,['capacity','metrics','filter','history','all'],true))throw new DomainException('Test non valido.');
+    if(!in_array($mode,['capacity','single','metrics','filter','history','all'],true))throw new DomainException('Test non valido.');
     $size=vfTestInt($p['size']??null,100,1,500);
     $plan=[['kind'=>'field','limit'=>10,'fields'=>VF_TEST_BASE.',media_product_type','field'=>'media_product_type']];
     if($mode==='history')$plan[]=['kind'=>'field','limit'=>10,'fields'=>VF_TEST_BASE.',view_count','field'=>'view_count'];
+    if($mode==='single')$plan[]=['kind'=>'capacity','limit'=>$size,'fields'=>VF_TEST_BASE];
     if(in_array($mode,['capacity','all'],true)){
         foreach(array_unique([25,50,100,200,500,$size]) as $n)$plan[]=['kind'=>'capacity','limit'=>$n,'fields'=>VF_TEST_BASE];
         $plan[]=['kind'=>'full','limit'=>$size,'fields'=>VF_TEST_FULL];
@@ -106,6 +107,7 @@ function vfTestStep(array &$r,PDO $db):void{
         $code=(int)$e->getCode();$entry['error']=vfMetaMessage($e);$entry['code']=$code;$r['errors']++;$r['consecutive']++;
         if($code===100&&!$history){if($job['kind']==='metrics')foreach(explode(',',VF_TEST_FULL) as $f)$r['plan'][]=['kind'=>'field','limit'=>5,'fields'=>VF_TEST_BASE.','.$f,'field'=>$f];if(isset($job['field']))$r['matrix'][$job['field']]=['status'=>'rejected (Meta 100)','formats'=>[]];$r['index']++;}
         elseif($e instanceof DomainException&&str_contains($e->getMessage(),'Protezione')){$r['status']='paused';$r['reason']=$entry['error'];}
+        elseif($code===0&&$history&&$e instanceof RuntimeException&&$e->getMessage()==='Connessione Meta non disponibile'){$r['status']='paused';$r['reason']='Timeout o rete Meta: riduci page size e riprendi dopo 30 s.';$r['next_at']=time()+30;}
         elseif(in_array($code,[1,2],true)&&$r['consecutive']<=2){$r['next_at']=time()+30*(2**$r['consecutive']);}
         else{$r['status']='failed';$r['reason']=$entry['error'];}
         if($r['consecutive']>=3){$r['status']='failed';$r['reason']='Tre errori consecutivi; arresto di sicurezza.';}
@@ -146,7 +148,7 @@ function vfTestEndpoint(PDO $db,string $csrf):never{
             if(isset($s['run'])){$old=$s['run'];unset($old['metadata'],$old['seen'],$old['cursors'],$old['cursor'],$old['plan']);$s['history']=array_slice(array_merge([$old],$s['history']??[]),0,19);}
             $s['run']=vfTestStart($_POST);
         }elseif($op==='stop'&&isset($s['run'])&&$s['run']['status']==='running'){$s['run']['status']='stopped';$s['run']['reason']='Stop manuale.';}
-        elseif($op==='resume'&&in_array($s['run']['status']??'',['stopped','paused','running'],true)){
+        elseif($op==='resume'&&(in_array($s['run']['status']??'',['stopped','paused','running'],true)||(($s['run']['status']??'')==='failed'&&($s['run']['results'][count($s['run']['results'])-1]['test']??null)==='history'&&($s['run']['results'][count($s['run']['results'])-1]['code']??-1)===0&&empty($s['run']['results'][count($s['run']['results'])-1]['http'])))){
             if($s['run']['status']!=='running'){$s['run']['status']='running';$s['run']['reason']='';$s['run']['deadline']=time()+vfTestInt($_POST['seconds']??null,600,30,3600);
             $s['run']['max_requests']=$s['run']['requests']+vfTestInt($_POST['requests']??null,25,1,40);
             $s['run']['max_posts']=min(10000,max($s['run']['max_posts'],vfTestInt($_POST['posts']??null,5000,1,10000)));$s['run']['delay']=vfTestInt($_POST['delay']??null,6,2,120);
@@ -167,7 +169,7 @@ function vfTestPage(PDO $db,string $nonce,string $csrf):void{
     echo '<style nonce="'.$nonce.'">#vf-test input{max-width:100%}#vf-test label{display:grid;gap:3px;font-size:12px;color:#597078}#vf-test pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6f8;padding:12px;border-radius:8px}#vf-test .stat{display:flex;gap:12px;flex-wrap:wrap}#vf-test table{font-size:12px}#vf-test button:disabled{opacity:.45}#vf-test .muted{color:#597078}</style><section id="vf-test"><div><h2>API Testing</h2><p>Business & Marketing · Graph '.VF_GRAPH.' · '.($connected?'Connesso':'Non connesso').'</p><p>Solo diagnostica. Nessun download di media, nessuna coda o pubblicazione. Limiti interni, non garanzie Meta.</p></div><form id="vt-form"><label>Account Business & Marketing<input name="handle" list="vt-accounts" required placeholder="@username" autocomplete="off"><datalist id="vt-accounts">';
     foreach($db->query("SELECT handle,name FROM vf_account WHERE niche=6 AND state='active' AND is_public=1 ORDER BY handle") as $a)echo '<option value="'.vfHtml($a['handle']).'">'.vfHtml($a['name']).'</option>';
     echo '</datalist></label><label>Page size / personalizzato<input type=number name=size min=1 max=500 value=100></label><label>Max richieste<input type=number name=requests min=1 max=40 value=25></label><label>Max post storici<input type=number name=posts min=1 max=10000 value=5000></label><label>Durata (s)<input type=number name=seconds min=30 max=3600 value=600></label><label>Delay (s)<input type=number name=delay min=2 max=120 value=6></label><label>Richieste/ora<input type=number name=hour min=1 max=40 value=35></label><label>Stop utilizzo %<input type=number name=threshold min=10 max=60 value=55></label></form><div id="vt-buttons">';
-    foreach(['capacity'=>'Paginazione','filter'=>'Media filtering','metrics'=>'Metriche','history'=>'Full Account History','all'=>'Run All Tests'] as $k=>$v)echo '<button data-mode="'.$k.'">'.vfHtml($v).'</button> ';
+    foreach(['capacity'=>'Paginazione','single'=>'Test page size','filter'=>'Media filtering','metrics'=>'Metriche','history'=>'Full Account History','all'=>'Run All Tests'] as $k=>$v)echo '<button data-mode="'.$k.'">'.vfHtml($v).'</button> ';
     echo '<button id="vt-stop">Stop</button> <button id="vt-resume">Riprendi</button> <button id="vt-retain">Conserva metadata (nascosti)</button></div><div id="vt-status" role="status"></div><div id="vt-summary" class="stat"></div><div><h3>Risultati richieste</h3><table id="vt-rows"></table></div><div><h3>Metric availability · per tipo</h3><pre id="vt-matrix"></pre><h3>Risposta sanificata / errori</h3><pre id="vt-response"></pre><h3>Storico test</h3><div id="vt-history"></div><p class="muted">Business Discovery non documenta un filtro per tipo di media: le richieste leggono tutti i tipi e scartano le immagini localmente. Views mancanti ≠ zero. Permessi e App Review da verificare nella dashboard Meta; la risposta del test non prova che archiviazione e uso commerciale siano autorizzati.</p></div></section>';
     echo '<script nonce="'.$nonce.'">const vtCsrf='.json_encode($csrf,JSON_HEX_TAG).';';
     echo <<<'JS'
@@ -184,7 +186,7 @@ function show(s){
  for(const x of r.results){let d=x.distribution||{};row(t,[x.test+(x.field?' '+x.field:''),x.requested,x.returned,x.eligible,[d.reel,d.video,d.carousel,d.image,d.unknown].map(v=>v??'—').join('/'),x.ms,val(x.bytes),val(x.http),x.cursor_available?(x.next?'sì':'cursore (senza URL)'):(x.next?'senza cursore':'no'),(x.oldest??'—')+' → '+(x.newest??'—'),JSON.stringify(x.usage_before)+' → '+JSON.stringify(x.usage_after),x.eligible?Math.ceil(1000/x.eligible):'—',x.error||'OK'])}
  put($v('vt-matrix'),JSON.stringify(r.matrix,null,2));put($v('vt-response'),JSON.stringify(r.results.slice(-3),null,2));
  let h=$v('vt-history');h.replaceChildren();for(const old of s.history||[]){let el=document.createElement('details'),su=document.createElement('summary'),p=document.createElement('pre');put(su,'@'+old.handle+' · '+old.mode+' · '+old.status+' · '+old.requests+' calls');put(p,JSON.stringify(old.results,null,2));el.append(su,p);h.append(el)}
- $v('vt-retain').disabled=!r.stored||r.status==='running';$v('vt-resume').disabled=!['paused','stopped','running'].includes(r.status);
+ $v('vt-retain').disabled=!r.stored||r.status==='running';$v('vt-resume').disabled=!['paused','stopped','running'].includes(r.status)&&!(r.status==='failed'&&r.results.at(-1)?.test==='history'&&r.results.at(-1)?.code===0&&!r.results.at(-1)?.http);
  if(r.status!=='running')drive=false;
 }
 async function ask(op,extra={}){
