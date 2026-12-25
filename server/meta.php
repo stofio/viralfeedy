@@ -10,7 +10,7 @@ function vfVault(?array $write=null,bool|string $slot=false):array {
     $root=getenv('VF_META_DIR') ?: '/var/lib/php/sessions/viralfeedy-meta';
     if(!is_dir($root) && !@mkdir($root,0700) && !is_dir($root))throw new RuntimeException();
     if(is_link($root)|| (fileperms($root)&0077) || !is_writable($root))throw new RuntimeException();
-    $file=$root.match($slot){true=>'/auth.v1','attempts'=>'/attempts.v1',default=>'/connection.v1'};
+    $file=$root.match($slot){true=>'/auth.v1','attempts'=>'/attempts.v1','apitest'=>'/apitest.v1',default=>'/connection.v1'};
     if($slot)$key=hash_hkdf('sha256',$key,32,basename($file));
     if($write!==null){
         $nonce=random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
@@ -35,8 +35,11 @@ function vfRequest(string $path,array $query,string $bearer,array &$headersOut):
     $stream=@fopen($url,'rb',false,$ctx);
     if(!$stream)throw new RuntimeException('Connessione Meta non disponibile');
     $meta=stream_get_meta_data($stream);$headersOut=$meta['wrapper_data'];
-    $body=json_decode(stream_get_contents($stream,4000000),true,64,JSON_BIGINT_AS_STRING);
+    $raw=stream_get_contents($stream,4000001);
     fclose($stream);
+    $GLOBALS['vfRequestStats']=['bytes'=>strlen($raw),'http'=>(int)substr(strstr($headersOut[0]??'',' ')?:'',1,3)];
+    if(strlen($raw)>4000000)throw new RuntimeException('Risposta Meta troppo grande');
+    $body=json_decode($raw,true,64,JSON_BIGINT_AS_STRING);
     $quota=null;
     foreach($meta['wrapper_data'] as $line){
         if(stripos($line,'x-app-usage:')===0){

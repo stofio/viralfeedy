@@ -213,6 +213,7 @@ function vfImportProfilesPage(PDO $db,array $niches,string $csrf):void {
 function vfAdmin(PDO $db):void {
     $token=$_SESSION['csrf']??=bin2hex(random_bytes(24));
     if(isset($_GET['manual']))vfManual($db,$token);
+    if(($_GET['tab']??'')==='api_testing' && isset($_GET['test_api']))vfTestEndpoint($db,$token);
     if(($_GET['tab']??'')==='meta')vfMetaFlow($db,$token);
     $message='';
     if($_SERVER['REQUEST_METHOD']==='POST'){
@@ -257,7 +258,7 @@ function vfAdmin(PDO $db):void {
     $tab=$_GET['tab']??'pilot';
     vfPanel($db,$nonce,$token,in_array($tab,['pilot','active','queue'],true));
     echo '<nav>';
-    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API','import'=>'Importa'] as $k=>$label)
+    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API','api_testing'=>'API Testing','import'=>'Importa'] as $k=>$label)
         echo '<a class="'.($tab===$k?'on':'').'" href="?admin&tab='.$k.'">'.$label.' '.($counts[$k]??'').'</a>';
     echo '</nav><main><b>'.vfHtml($message).'</b>';
     if($tab==='active'){
@@ -270,6 +271,7 @@ function vfAdmin(PDO $db):void {
     }
     if($tab==='import'){vfImportProfilesPage($db,$niches,$token);echo '</main></html>';return;}
     if($tab==='meta'){vfMetaPage($token,$nonce);return;}
+    if($tab==='api_testing'){vfTestPage($db,$nonce,$token);return;}
     if($tab==='posts'){
         echo '<h3>Ultimi 100 · UTC</h3><div class="scroll"><table><thead><tr><th>Post</th><th>Account</th><th>Data</th><th>Formato</th><th>Mi piace</th><th>Views</th><th>Commenti</th><th>Performance</th></tr></thead><tbody>';
         foreach($db->query('SELECT published,handle,format,likes,views,comments,score,thumbnail,permalink FROM vf_post p JOIN vf_account a ON p.account=a.id JOIN vf_content c ON c.post=p.id WHERE a.niche IN (3,4,6) ORDER BY published DESC LIMIT 100') as $r){

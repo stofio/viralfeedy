@@ -15,6 +15,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Validate PHP release and API diagnostic fixtures
+        run: |
+          php -l public/index.php
+          php tests/api-testing.php
       - shell: bash
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}

@@ -32,6 +32,8 @@ function vfGraph(string $path,array $query,string $bearer=''):array{
     if(!$db->query("SELECT GET_LOCK('vf_meta_call',0)")->fetchColumn())throw new DomainException('Altra richiesta Meta in corso. Riprova tra poco.');
     try{
         $budget=vfBudget($db);
+        $policy=$GLOBALS['vfTestPolicy']??null;
+        if($policy && ($budget['hour'] >= $policy['cap'] || (($budget['stamp']??null)&&strtotime($budget['stamp'].' UTC')>time()-3600&&vfTestPeak($budget['usage']??[]) >= $policy['threshold'])))throw new DomainException('Protezione API test attiva. Attendi prima di riprendere.');
         if($budget['wait'])throw new DomainException('Protezione API attiva. Attendi '.ceil($budget['wait']/60).' min.');
         $db->exec("INSERT INTO vf_event(action,detail) VALUES('API','In corso')");
         $GLOBALS['vfCalls']=($GLOBALS['vfCalls']??0)+1;
@@ -43,7 +45,7 @@ function vfGraph(string $path,array $query,string $bearer=''):array{
             $u=vfUsage($headers);
             $peak=max($u['call_count']??0,$u['total_time']??0,$u['total_cputime']??0);
             $http=(int)substr(strstr($headers[0]??'',' ')?:'',1,3);
-            if($peak>=70||$http===429||in_array($code,[4,17,32,613,80000,80001,80002,80003,80004,80005,80006],true)||!empty($u['retry'])||!empty($u['estimated_time_to_regain_access'])){
+            if($peak>=($policy['threshold']??70)||$http===429||in_array($code,[4,17,32,613,80000,80001,80002,80003,80004,80005,80006],true)||!empty($u['retry'])||!empty($u['estimated_time_to_regain_access'])){
                 $until=time()+max(3600,$u['retry']??0,60*($u['estimated_time_to_regain_access']??0));
                 vfQuery($db,"INSERT INTO vf_event(action,detail) VALUES('API stop',?)",[$until]);
             }
