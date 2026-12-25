@@ -57,7 +57,8 @@ export function monogram(p){
   const parts=(p.name||p.handle).match(/[\p{L}\p{N}]+/gu)||[p.handle];
   const initials=(parts.length>1?Array.from(parts[0])[0]+Array.from(parts.at(-1))[0]:Array.from(parts[0]).slice(0,2).join('')).toLocaleUpperCase('it');
   const tone=Array.from(p.handle).reduce((n,c)=>n+c.charCodeAt(0),0)%8;
-  return `<span aria-hidden="true" class="mono tone-${tone}">${esc(initials)}</span>`;
+  const photo=/^https:\/\/[a-z0-9.-]+\.(cdninstagram\.com|fbcdn\.net)\//i.test(p.avatar)?`<img class="avatar account-photo" referrerpolicy="no-referrer" src="${esc(p.avatar)}" alt="">`:'';
+  return `<span aria-hidden="true" class="mono tone-${tone}">${esc(initials)}${photo}</span>`;
 }
 function identity(p){
   return `${monogram(p)}<span class="who"><strong dir="auto">${esc(p.name||'@'+p.handle)}</strong><small>${p.name?'@'+esc(p.handle):'Instagram'}</small></span>`;
@@ -69,7 +70,10 @@ function formatStats(p){
 export function card(p,data){
   const account=p.type==='account',id=esc(p.id);
   if(p.discovered && data.layout!=='list'){
-    const stats=formatStats(p).map(([pic,n,v])=>`<span title="${fmt(v)} ${n}">${icon(pic,16)}${short(v)}</span>`).join('');
+    const compact=n=>n<1000?String(n):n>=1e6?+(n/1e6).toFixed(1)+'M':+(n/1000).toFixed(1)+'K';
+    const hours=Math.max(0,Math.floor((Date.now()/1000-p.posted)/3600));
+    const age=p.posted?(hours<24?hours+'h':Math.floor(hours/24)+'g'):showDate(p.published);
+    const stats=formatStats(p).map(([pic,n,v])=>`<span title="${fmt(v)} ${n}">${icon(pic,16)}${compact(v)}</span>`).join('');
     return `<article class="card original" data-item="${id}" aria-label="${postLabel(p)} di @${esc(p.handle)}">
       <div class="metrics">${stats||postLabel(p)}</div>
       <div class="visual">
@@ -77,7 +81,7 @@ export function card(p,data){
           ${p.thumbnail?`<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(p.thumbnail)}" alt="">`:icon('instagram',30)}
         </button>
         <button type="button" class="byline" data-action="detail" data-id="${id}">
-          ${monogram(p)}<strong>@${esc(p.handle)}</strong>${p.published?`<span>·</span><time>${showDate(p.published)}</time>`:''}
+          ${monogram(p)}<strong>@${esc(p.handle)}</strong>${p.published?`<span>·</span><time title="${showDate(p.published)}">${age}</time>`:''}
         </button>
         <div class="caption"><p>${esc(p.caption||'')}</p></div>
       </div>

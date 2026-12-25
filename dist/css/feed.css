@@ -245,3 +245,17 @@ select{width:100%;height:100%;border:none;appearance:none;background:transparent
 .card.original time{white-space:nowrap;font-size:.78em}
 .filters .formats:has([data-value="carousel"]) button{min-width:76px}
 @media(max-width:520px){.filters .formats:has([data-value="carousel"]) button{min-width:0;width:auto;padding-inline:9px;font-size:.76rem}}
+.mono{position:relative;overflow:hidden}
+.mono .account-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.posts.grid:has(.original){gap:calc(var(--gap) + 5px) var(--gap);margin-top:clamp(18px,1.5vw,26px);grid-template-columns:repeat(4,minmax(0,1fr))}
+.card.original .card-foot .icon-btn:not(.save){margin:0}
+.card.original .byline time{font-size:inherit}
+@media(max-width:980px){.posts.grid:has(.original){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.posts.grid:has(.original){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:590px){.posts.grid:has(.original){grid-template-columns:100%}}
+@container (max-width:250px){
+ .card.original .metrics{padding:0 2px;gap:5px}
+ .card.original .metrics span{font-size:.74rem;gap:2px}
+ .card.original .metrics span:first-child{font-size:.9rem;gap:1px}
+ .card.original .metrics span .icon{height:13px}
+}

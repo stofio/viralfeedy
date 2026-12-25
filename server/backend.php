@@ -64,22 +64,23 @@ function vfAction(PDO $db,string $action,array $ids,int $niche):void {
     }catch(Throwable $e){$db->rollBack();throw $e;}
 }
 function vfHtml($s):string{return htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
-function vfArchiveSnapshot(PDO $db,bool $lock=false):array {
-    $ids=$db->query("SELECT id FROM vf_account WHERE state='archive' ORDER BY id".($lock?' FOR UPDATE':''))->fetchAll(PDO::FETCH_COLUMN);
-    return [count($ids),hash('sha256',implode(',',$ids))];
+function vfGroupSnapshot(PDO $db,string $group,bool $lock=false):array {
+    if(!in_array($group,['archive','review'],true))throw new DomainException('Gruppo non valido');
+    $ids=$db->query("SELECT id FROM vf_account WHERE state='$group' ORDER BY id".($lock?' FOR UPDATE':''))->fetchAll(PDO::FETCH_COLUMN);
+    return [count($ids),hash('sha256',$group.implode(',',$ids))];
 }
-function vfPurgeArchive(PDO $db):void {
+function vfPurgeGroup(PDO $db,string $group):void {
     $db->beginTransaction();
     try {
         $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE');
-        [$count,$hash]=vfArchiveSnapshot($db,true);
+        [$count,$hash]=vfGroupSnapshot($db,$group,true);
         if(!$count || !hash_equals($hash,(string)($_POST['snapshot']??'')) || ($_POST['confirm']??'')!=="ELIMINA $count")
             throw new DomainException('Verifica il numero e la conferma. Nessuna eliminazione.');
         foreach(['vf_follow','vf_monitor','vf_post'] as $table)
-            $db->exec("DELETE t FROM $table t JOIN vf_account a ON a.id=t.account WHERE a.state='archive'");
-        $deleted=$db->exec("DELETE FROM vf_account WHERE state='archive'");
+            $db->exec("DELETE t FROM $table t JOIN vf_account a ON a.id=t.account WHERE a.state='$group'");
+        $deleted=$db->exec("DELETE FROM vf_account WHERE state='$group'");
         if($deleted!==$count)throw new DomainException('Archivio modificato. Nessuna eliminazione.');
-        vfQuery($db,"INSERT INTO vf_event(action,detail) VALUES('Pulizia archivio',?)",["$count profili"]);
+        vfQuery($db,"INSERT INTO vf_event(action,detail) VALUES('Pulizia $group',?)",["$count profili"]);
         $db->commit();
     }catch(Throwable $e){
         if($db->inTransaction())$db->rollBack();
@@ -94,7 +95,7 @@ function vfAdmin(PDO $db):void {
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!hash_equals($token,(string)($_POST['csrf']??''))){http_response_code(403);exit;}
         try{
-            if(($_GET['tab']??'')==='archive' && ($_POST['do']??'')==='purgeArchive')vfPurgeArchive($db);
+            if(($_POST['do']??'')==='purgeGroup')vfPurgeGroup($db,(string)($_GET['tab']??''));
             else vfAction($db,(string)$_POST['do'],array_map('intval',$_POST['ids']??[]),(int)($_POST['target']??0));
             header('Location: ?admin&'.http_build_query(array_diff_key($_GET,['admin'=>1])),true,303);exit;
         }catch(DomainException $e){$message=$e->getMessage();}
@@ -158,14 +159,15 @@ function vfAdmin(PDO $db):void {
             echo '<p><button name="do" value="Archivia">Archivia i marchi selezionati</button></p></form></details>';
         }
     }
-    if($tab==='archive' && !empty($counts['archive'])){
-        [$count,$hash]=vfArchiveSnapshot($db);
-        echo '<details><summary>Elimina definitivamente tutto l’archivio ('.$count.')</summary>
-        <form method="post" action="?admin&tab=archive"><input type="hidden" name="csrf" value="'.vfHtml($token).'">
+    if(in_array($tab,['archive','review'],true) && !empty($counts[$tab])){
+        $label=$tab==='review'?'i profili in Revisione':'tutto l’archivio';
+        [$count,$hash]=vfGroupSnapshot($db,$tab);
+        echo '<details><summary>Elimina definitivamente '.$label.' ('.$count.')</summary>
+        <form method="post" action="?admin&tab='.$tab.'"><input type="hidden" name="csrf" value="'.vfHtml($token).'">
         <input type="hidden" name="snapshot" value="'.$hash.'">
-        <p>Include anche i profili fuori pagina e nascosti dai filtri, i loro post e i dati associati. Prima sposta in Revisione i profili da conservare.</p>
+        <p>Include anche i profili fuori pagina e nascosti dai filtri, i loro post e i dati associati. Sposta prima i profili da conservare in un altro gruppo.</p>
         <label>Scrivi ELIMINA '.$count.' <input name="confirm" required autocomplete="off" pattern="ELIMINA '.$count.'"></label>
-        <button name="do" value="purgeArchive">Elimina definitivamente</button></form></details>';
+        <button name="do" value="purgeGroup">Elimina definitivamente</button></form></details>';
     }
     $cond=match($tab){ 'pilot'=>"pilot IS NOT NULL AND state='active'",'queue'=>'m.account IS NOT NULL','archive'=>"state='archive'",'review'=>"state='review'",default=>"state='active'"};
     $args=[];$q=trim((string)($_GET['q']??''));$n=(int)($_GET['n']??0);

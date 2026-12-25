@@ -46,7 +46,7 @@ if(isset($_GET['posts'])){
     header('Cache-Control: no-store');
     if(!getenv('VF_DIRECTORY'))exit('[]');
     try{
-        $rows=vfDb()->query("SELECT a.handle,p.format,DATE(p.published) published,p.likes,p.views,p.comments,p.score,
+        $rows=vfDb()->query("SELECT a.handle,p.format,UNIX_TIMESTAMP(p.published) posted,DATE(p.published) published,p.likes,p.views,p.comments,p.score,
             LEFT(c.caption,500) caption,c.permalink url,c.thumbnail
             FROM vf_post p JOIN vf_account a ON a.id=p.account JOIN vf_content c ON c.post=p.id
             WHERE p.visible=1 AND a.is_public=1 AND a.state='active'
@@ -64,7 +64,7 @@ if(isset($_GET['admin'])||isset($_GET['directory'])){
         }else{
             header('Content-Type: application/json');
             if(!getenv('VF_DIRECTORY'))exit('null');
-            echo json_encode(vfDb()->query("SELECT handle,label AS niche,pilot AS sample FROM vf_account JOIN vf_niche ON vf_niche.id=niche WHERE state='active' AND is_public=1")->fetchAll(),JSON_THROW_ON_ERROR);
+            echo json_encode(vfDb()->query("SELECT handle,avatar,label AS niche,pilot AS sample FROM vf_account JOIN vf_niche ON vf_niche.id=niche WHERE state='active' AND is_public=1")->fetchAll(),JSON_THROW_ON_ERROR);
         }
     }catch(Throwable $e){http_response_code(503);exit('Servizio non disponibile');}
     exit;

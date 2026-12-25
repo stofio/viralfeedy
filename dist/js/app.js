@@ -26,7 +26,7 @@ async function loadDiscovery(){
         const record=linkRecord(row,index.byId);
         const src=/^https:\/\/[a-z0-9.-]+\.(cdninstagram\.com|fbcdn\.net)\//i.test(row.thumbnail)?row.thumbnail:'';
         const post=combineLink(record,index.byId.get(record.handle));
-        discoveries.set(post.id,{...post,format:row.format,type:row.format==='reel'?'reel':row.format,score:row.score==null?null:Number(row.score),thumbnail:src,discovered:true});
+        discoveries.set(post.id,{...post,posted:Number(row.posted),format:row.format,type:row.format==='reel'?'reel':row.format,score:row.score==null?null:Number(row.score),thumbnail:src,discovered:true});
       }catch{}
     }
   }catch{feedUnavailable=true}
@@ -465,4 +465,4 @@ boot().catch(()=>{
   $('#results').innerHTML='<div class="empty"><h2>Impossibile caricare i profili</h2><p>Controlla la connessione e riprova.</p>'+action('retry','Ricarica','','','primary')+'</div>';
 });
 
-document.addEventListener('error',e=>{if(e.target.matches?.('.vf-cover img'))e.target.remove()},true);
+document.addEventListener('error',e=>{if(e.target.matches?.('.vf-cover img, img.account-photo'))e.target.remove()},true);
