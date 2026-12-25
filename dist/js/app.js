@@ -9,7 +9,7 @@ const $$ = (sel, root=document) => [...root.querySelectorAll(sel)];
 const dialog = $('#dialog'), query = $('#query'), popup = $('#popup'), toast = $('#toast');
 const names={account:'Account',esplora:'Esplora',feed:'Il mio feed',collezione:'Collezione',impostazioni:'Impostazioni'};
 const mobile=matchMedia('(max-width: 760px)');
-const pageSize=24, applied={account:defaultFilters,esplora:{...feedDefaults,sort:"recent"},feed:feedDefaults};
+const pageSize=24, applied={account:defaultFilters,esplora:{...feedDefaults,type:'reel',sort:'recent'},feed:feedDefaults};
 let page,current=[],folder='all',filters={...defaultFilters},draft={...filters},folded=mobile.matches;
 let focusPost=null,noticeTimer,opener,popupButton,lastFocus,pageNo=0;
 let index,data,full,denied,links,linkMap;
@@ -63,7 +63,7 @@ function shell() {
   $('#workspace-mode').textContent=full?'Catalogo riservato':'In questo browser';
   $('#saved-count').textContent=data.saved.length;
   $('#saved-count').hidden=!data.saved.length;
-  $('#subtitle').textContent=page==='esplora'?fmt(discoveries.size)+' post · '+index.niches.length+' nicchie':page==='account'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
+  $('#subtitle').textContent=page==='esplora'?fmt([...discoveries.values()].filter(p=>['reel','carousel'].includes(p.format)).length)+' post · '+index.niches.length+' nicchie':page==='account'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
     page==='feed'?'Reel e post aggiunti su questo dispositivo':page==='collezione'?'Profili e contenuti salvati':'';
   query.placeholder=(page==='feed'||page==='esplora')?'Cerca account o descrizione':'Cerca @account, nome o nicchia';
   query.setAttribute('aria-label',query.placeholder);
@@ -95,9 +95,9 @@ function results(){
   }
   const collection=page==='collezione',discover=page==='esplora',feed=page==='feed'||discover;
   const members=collection?(activeFolder()?.ids??data.saved):null;
-  const pool=collection?members.map(findPost).filter(Boolean):discover?[...discoveries.values()]:feed?links:index.items;
+  const pool=collection?members.map(findPost).filter(Boolean):discover?[...discoveries.values()].filter(p=>p.format===filters.type):feed?links:index.items;
   current=filterItems(pool,filters,query.value,data.saved,members);
-  const searching=!!query.value.trim(),changed=!collection&&custom(filters,discover?{...feedDefaults,sort:'recent'}:feed?feedDefaults:defaultFilters);
+  const searching=!!query.value.trim(),changed=!collection&&custom(filters,discover?{...feedDefaults,type:applied.esplora.type,sort:'recent'}:feed?feedDefaults:defaultFilters);
   const f=filters;
   const summary=collection?[]:[f.niche,f.sub,nation(f.country),langName(f.language),
     f.type==='reel'?'Reel':f.type==='post'?'Post':f.type==='carousel'?'Caroselli':f.type==='image'?'Immagini':'',f.days!=='0'?periods[f.days]:'',
@@ -161,7 +161,7 @@ function applyFilters() {
 function reset() {
   query.value='';
   pageNo=0;
-  if (applied[page]) filters=applied[page]={...(page==='esplora'?{...feedDefaults,sort:'recent'}:page==='feed'?feedDefaults:defaultFilters)};
+  if (applied[page]) filters=applied[page]={...(page==='esplora'?{...feedDefaults,type:applied.esplora.type,sort:'recent'}:page==='feed'?feedDefaults:defaultFilters)};
   draft={...filters};
   render();
 }
@@ -296,7 +296,7 @@ function selectPage(n){
   pageNo=n;
   results();
   $('#active').scrollIntoView({block:'start'});
-  $('#results .profile')?.focus({preventScroll:true});
+  $('#results .profile, #results .preview')?.focus({preventScroll:true});
 }
 const actions={
   menu:()=>openMenu(true), 'close-menu':()=>openMenu(false),
@@ -315,7 +315,7 @@ const actions={
   'page-prev':()=>selectPage(Math.max(0,pageNo-1)), 'page-next':()=>selectPage(pageNo+1),
   related:id=>{
     const p=findPost(id);
-    applied.esplora={...feedDefaults,sort:'recent',niche:p.niche,sub:p.sub};
+    applied.esplora={...feedDefaults,type:applied.esplora.type,sort:'recent',niche:p.niche,sub:p.sub};
     go('esplora');
   },
   add:id=>show('Aggiungi al feed',linkForm(findPost(id))),

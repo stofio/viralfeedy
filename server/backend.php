@@ -64,6 +64,28 @@ function vfAction(PDO $db,string $action,array $ids,int $niche):void {
     }catch(Throwable $e){$db->rollBack();throw $e;}
 }
 function vfHtml($s):string{return htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
+function vfArchiveSnapshot(PDO $db,bool $lock=false):array {
+    $ids=$db->query("SELECT id FROM vf_account WHERE state='archive' ORDER BY id".($lock?' FOR UPDATE':''))->fetchAll(PDO::FETCH_COLUMN);
+    return [count($ids),hash('sha256',implode(',',$ids))];
+}
+function vfPurgeArchive(PDO $db):void {
+    $db->beginTransaction();
+    try {
+        $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE');
+        [$count,$hash]=vfArchiveSnapshot($db,true);
+        if(!$count || !hash_equals($hash,(string)($_POST['snapshot']??'')) || ($_POST['confirm']??'')!=="ELIMINA $count")
+            throw new DomainException('Verifica il numero e la conferma. Nessuna eliminazione.');
+        foreach(['vf_follow','vf_monitor','vf_post'] as $table)
+            $db->exec("DELETE t FROM $table t JOIN vf_account a ON a.id=t.account WHERE a.state='archive'");
+        $deleted=$db->exec("DELETE FROM vf_account WHERE state='archive'");
+        if($deleted!==$count)throw new DomainException('Archivio modificato. Nessuna eliminazione.');
+        vfQuery($db,"INSERT INTO vf_event(action,detail) VALUES('Pulizia archivio',?)",["$count profili"]);
+        $db->commit();
+    }catch(Throwable $e){
+        if($db->inTransaction())$db->rollBack();
+        throw new DomainException('Eliminazione annullata. Controlla conferma, archivio e permessi del database.');
+    }
+}
 function vfAdmin(PDO $db):void {
     $token=$_SESSION['csrf']??=bin2hex(random_bytes(24));
     if(isset($_GET['manual']))vfManual($db,$token);
@@ -72,7 +94,8 @@ function vfAdmin(PDO $db):void {
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!hash_equals($token,(string)($_POST['csrf']??''))){http_response_code(403);exit;}
         try{
-            vfAction($db,(string)$_POST['do'],array_map('intval',$_POST['ids']??[]),(int)($_POST['target']??0));
+            if(($_GET['tab']??'')==='archive' && ($_POST['do']??'')==='purgeArchive')vfPurgeArchive($db);
+            else vfAction($db,(string)$_POST['do'],array_map('intval',$_POST['ids']??[]),(int)($_POST['target']??0));
             header('Location: ?admin&'.http_build_query(array_diff_key($_GET,['admin'=>1])),true,303);exit;
         }catch(DomainException $e){$message=$e->getMessage();}
     }
@@ -125,7 +148,26 @@ function vfAdmin(PDO $db):void {
         foreach($db->query($sql) as $r)echo '<p>'.vfHtml(implode(' · ',array_map(fn($x)=>$x??'–',$r))).'</p>';
         return;
     }
-    $cond=match($tab){'pilot'=>'pilot IS NOT NULL','queue'=>'m.account IS NOT NULL','archive'=>"state='archive'",'review'=>"state='review'",default=>"state='active'"};
+    if($tab==='active'){
+        $brands=explode(' ','adobe airbnb asus oreo benandjerrys kikomilano benetton maxmara elfcosmetics sephora maybelline maccosmetics bondisands rayban kappa gymshark lululemon getyourguide tripadvisor ritzparis expedia trivago canva linkedin patreon chatgpt openai logitech github djiglobal duolingo britishcouncil coursera ikeausa');
+        $marks=implode(',',array_fill(0,count($brands),'?'));
+        $matches=vfQuery($db,"SELECT id,handle FROM vf_account WHERE state='active' AND handle IN ($marks) ORDER BY handle",$brands)->fetchAll();
+        if($matches){
+            echo '<details><summary>Marchi e piattaforme ('.count($matches).')</summary><form method="post" action="?admin&tab=active"><input type="hidden" name="csrf" value="'.vfHtml($token).'">';
+            foreach($matches as $brand)echo '<label style="display:inline-block;padding:8px"><input type="checkbox" name="ids[]" value="'.(int)$brand['id'].'" checked> @'.vfHtml($brand['handle']).'</label>';
+            echo '<p><button name="do" value="Archivia">Archivia i marchi selezionati</button></p></form></details>';
+        }
+    }
+    if($tab==='archive' && !empty($counts['archive'])){
+        [$count,$hash]=vfArchiveSnapshot($db);
+        echo '<details><summary>Elimina definitivamente tutto l’archivio ('.$count.')</summary>
+        <form method="post" action="?admin&tab=archive"><input type="hidden" name="csrf" value="'.vfHtml($token).'">
+        <input type="hidden" name="snapshot" value="'.$hash.'">
+        <p>Include anche i profili fuori pagina e nascosti dai filtri, i loro post e i dati associati. Prima sposta in Revisione i profili da conservare.</p>
+        <label>Scrivi ELIMINA '.$count.' <input name="confirm" required autocomplete="off" pattern="ELIMINA '.$count.'"></label>
+        <button name="do" value="purgeArchive">Elimina definitivamente</button></form></details>';
+    }
+    $cond=match($tab){ 'pilot'=>"pilot IS NOT NULL AND state='active'",'queue'=>'m.account IS NOT NULL','archive'=>"state='archive'",'review'=>"state='review'",default=>"state='active'"};
     $args=[];$q=trim((string)($_GET['q']??''));$n=(int)($_GET['n']??0);
     if($q!==''){$cond.=' AND (handle LIKE ? OR name LIKE ?)';$args[]='%'.$q.'%';$args[]='%'.$q.'%';}
     if($n){$cond.=' AND niche=?';$args[]=$n;}

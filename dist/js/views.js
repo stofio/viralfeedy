@@ -15,7 +15,7 @@ function check(name,label,on){
 }
 export const subs=(index,f)=>({'':'Sottonicchia',...pairs([...index.topics.keys()].filter(x=>!f.niche||index.topics.get(x)===f.niche).sort((a,b)=>a.localeCompare(b,'it')))});
 export function filterBar(index,f,folded,feed,discover=false){
-  const formats=discover?[['','grid','Tutti'],['reel','reel','Reel'],['carousel','layers','Caroselli'],['image','photo','Immagini']]:feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
+  const formats=discover?[['reel','reel','Reel'],['carousel','layers','Caroselli']]:feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
   const value=feed?f.type:f.country;
   const countries={'':'Tutti i paesi',...pairs(index.regions,nation)};
   return `<form id="filters" class="filters${folded?' folded':''}${feed?' feed-filter':''}">
@@ -68,6 +68,23 @@ function formatStats(p){
 }
 export function card(p,data){
   const account=p.type==='account',id=esc(p.id);
+  if(p.discovered && data.layout!=='list'){
+    const stats=formatStats(p).map(([pic,n,v])=>`<span title="${fmt(v)} ${n}">${icon(pic,16)}${short(v)}</span>`).join('');
+    return `<article class="card original" data-item="${id}" aria-label="${postLabel(p)} di @${esc(p.handle)}">
+      <div class="metrics">${stats||postLabel(p)}</div>
+      <div class="visual">
+        <button type="button" class="preview" data-action="detail" data-id="${id}" aria-label="Apri ${postLabel(p)} di @${esc(p.handle)}">
+          ${p.thumbnail?`<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(p.thumbnail)}" alt="">`:icon('instagram',30)}
+        </button>
+        <button type="button" class="byline" data-action="detail" data-id="${id}">
+          ${monogram(p)}<strong>@${esc(p.handle)}</strong>${p.published?`<span>·</span><time>${showDate(p.published)}</time>`:''}
+        </button>
+        <div class="caption"><p>${esc(p.caption||'')}</p></div>
+      </div>
+      <div class="card-foot">${control('more','Altre azioni','more',p.id,data.notes[p.id]?'with-note':'')}
+        ${saveButton(p.id,data.saved.includes(p.id))}${control('detail','Espandi','expand',p.id)}</div>
+    </article>`;
+  }
   const tag=account?p.niche:postLabel(p)+' · '+p.niche;
   const secondary=account?p.sub:p.caption||p.sub;
   return `<article class="card" data-item="${id}" aria-label="${account?'Profilo':postLabel(p)} di @${p.handle}">
