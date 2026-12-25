@@ -87,6 +87,102 @@ function vfPurgeGroup(PDO $db,string $group):void {
         throw new DomainException('Eliminazione annullata. Controlla conferma, archivio e permessi del database.');
     }
 }
+// Validate a UTF-8 CSV in the authenticated admin session. Never publish the file
+// as an asset or overwrite an editorial decision for an existing handle.
+function vfLoadProfiles(PDO $db):array {
+    $file=$_FILES['profiles']??null;
+    if(!$file || ($file['error']??-1)!==UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name']) || $file['size']>900000)
+        throw new DomainException('Carica un CSV UTF-8 fino a 900 KB.');
+    $niches=$db->query('SELECT label,id FROM vf_niche')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $fp=fopen($file['tmp_name'],'rb');
+    $header=fgetcsv($fp,0,',','"','')?:[];
+    if(isset($header[0]))$header[0]=preg_replace('/^\xEF\xBB\xBF/','',$header[0]);
+    if($header!==['handle','name','niche','subtopic','lang','source'])
+        throw new DomainException('Intestazione CSV non valida.');
+    $unique=[];$total=0;
+    while(($row=fgetcsv($fp,0,',','"',''))!==false){
+        if($row===[null])continue;
+        $line=++$total+1;
+        if($total>5000)throw new DomainException('Massimo 5.000 righe per file.');
+        if(count($row)!==6)throw new DomainException("Numero di campi errato alla riga $line.");
+        [$handle,$name,$label,$sub,$lang,$source]=array_map('trim',$row);
+        $handle=strtolower(ltrim($handle,'@'));
+        if(!preg_match('/^(?!\.)(?!.*\.\.)(?!.*\.$)[a-z0-9_.]{1,30}$/D',$handle)
+            || !isset($niches[$label]) || !in_array($lang,['en','it','es','pt','fr','de'],true)
+            || $sub==='' || strlen($name)>180 || strlen($sub)>110
+            || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,38}$/D',$source)
+            || preg_match('/[\x00-\x1F\x7F<>]/u',$name.$sub)!==0)
+            throw new DomainException("Dati non validi alla riga $line.");
+        $unique[$handle]??=[$handle,$name,(int)$niches[$label],$sub,$lang,$source];
+    }
+    fclose($fp);
+    if(!$total)throw new DomainException('Il file è vuoto.');
+    foreach(array_chunk(array_keys($unique),250) as $batch){
+        $where=implode(',',array_fill(0,count($batch),'?'));
+        foreach(vfQuery($db,"SELECT handle FROM vf_account WHERE handle IN ($where)",$batch)->fetchAll(PDO::FETCH_COLUMN) as $old)
+            unset($unique[strtolower($old)]);
+    }
+    return ['id'=>bin2hex(random_bytes(6)),'until'=>time()+1200,'skip'=>$total-count($unique),'rows'=>array_values($unique)];
+}
+function vfCommitProfiles(PDO $db,array $batch):void {
+    if(!$batch || time()>$batch['until'] || !hash_equals($batch['id'],(string)($_POST['batch']??'')) || !$batch['rows'])
+        throw new DomainException('Anteprima vuota o scaduta. Ricarica il file.');
+    $db->beginTransaction();
+    try{
+        $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE');
+        $counts=[];$total=0;
+        foreach(array_chunk($batch['rows'],125) as $rows){
+            $params=[];$slots=[];
+            foreach($rows as [$handle,$name,$niche,$sub,$lang,$source]){
+                $slots[]="(?,?,?,?,?,'c',1,?,'active',?)";
+                array_push($params,$handle,$name,$sub,$sub,$lang,$niche,$source.' · '.strtoupper($lang).' indicativo · '.$batch['id']);
+                $counts[$niche]=($counts[$niche]??0)+1;
+            }
+            $sql="INSERT INTO vf_account(handle,name,source_topic,subtopic,lang,kind,is_public,niche,state,reason) VALUES ";
+            $total+=vfQuery($db,$sql.implode(',',$slots),$params)->rowCount();
+        }
+        if($total!==count($batch['rows']))throw new RuntimeException();
+        vfQuery($db,'INSERT INTO vf_event(action,detail) VALUES(?,?)',['Importazione CSV',"$total profili · ".$batch['id']]);
+        $db->commit();
+        $_SESSION['vf_import_done']=['id'=>$batch['id'],'total'=>$total,'counts'=>$counts];
+        unset($_SESSION['vf_import']);
+    }catch(Throwable $e){
+        if($db->inTransaction())$db->rollBack();
+        throw new DomainException('Importazione annullata. Verifica i duplicati e i dati del file.');
+    }
+}
+function vfImportProfilesPage(PDO $db,array $niches,string $csrf):void {
+    $hidden='<input type="hidden" name="csrf" value="'.vfHtml($csrf).'">';
+    echo '<h3>Importa profili</h3><p>Aggiungi profili pubblici agli attivi. I profili esistenti e la coda di monitoraggio restano invariati. Nessuna chiamata a Meta.</p>';
+    $done=$_SESSION['vf_import_done']??null;
+    if($done){
+        $counts=vfQuery($db,"SELECT niche,COUNT(*) FROM vf_account WHERE reason LIKE ? AND state='active' GROUP BY niche",['% · '.$done['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
+        echo '<p><b>Importazione completata · '.$done['total'].' profili</b> · '.vfHtml($done['id']).'</p>';
+        foreach($done['counts'] as $n=>$count)echo '<p>'.vfHtml($niches[$n]).' · '.(int)($counts[$n]??0).' su '.$count.' attivi nel database</p>';
+    }
+    echo '<form method="post" enctype="multipart/form-data">'.$hidden.'
+      <input name="profiles" type="file" accept=".csv,text/csv" aria-label="File CSV" required>
+      <button name="do" value="previewProfiles">Controlla CSV</button></form>
+      <p><small>CSV UTF-8 · massimo 5.000 righe · 900 KB · intestazione <code>handle,name,niche,subtopic,lang,source</code></small></p>';
+    $batch=$_SESSION['vf_import']??null;
+    if(!$batch || $batch['until']<time()){unset($_SESSION['vf_import']);return;}
+    $count=count($batch['rows']);
+    echo '<hr><h3>Anteprima · '.$count.' nuovi · '.$batch['skip'].' duplicati ignorati</h3>';
+    if(!$count)return;
+    echo '<table><tr><th>Nicchia</th><th>Lingua</th><th>Profili</th></tr>';
+    $summary=[];
+    foreach($batch['rows'] as $r){
+        $key=$r[2].'-'.$r[4];$summary[$key]=($summary[$key]??0)+1;
+    }
+    foreach($summary as $key=>$amount){
+        [$n,$lang]=explode('-',$key);
+        echo '<tr><td>'.vfHtml($niches[$n]).'</td><td>'.strtoupper($lang).'</td><td>'.$amount.'</td></tr>';
+    }
+    echo '</table><p>La selezione editoriale precede la verifica tramite Instagram. La raccolta dei post resta manuale.</p>
+      <form method="post">'.$hidden.'<input type="hidden" name="batch" value="'.vfHtml($batch['id']).'">
+      <button class="on" name="do" value="commitProfiles">Importa '.$count.' profili attivi</button>
+      <button name="do" value="cancelProfiles">Annulla</button></form>';
+}
 function vfAdmin(PDO $db):void {
     $token=$_SESSION['csrf']??=bin2hex(random_bytes(24));
     if(isset($_GET['manual']))vfManual($db,$token);
@@ -95,7 +191,17 @@ function vfAdmin(PDO $db):void {
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!hash_equals($token,(string)($_POST['csrf']??''))){http_response_code(403);exit;}
         try{
-            if(($_POST['do']??'')==='purgeGroup')vfPurgeGroup($db,(string)($_GET['tab']??''));
+            if(($_GET['tab']??'')==='import'){
+                switch($_POST['do']??''){
+                    case 'previewProfiles':
+                        unset($_SESSION['vf_import'],$_SESSION['vf_import_done']);
+                        $_SESSION['vf_import']=vfLoadProfiles($db);
+                        break;
+                    case 'commitProfiles': vfCommitProfiles($db,$_SESSION['vf_import']??[]);break;
+                    case 'cancelProfiles': unset($_SESSION['vf_import']);break;
+                    default: throw new DomainException('Azione sconosciuta.');
+                }
+            }elseif(($_POST['do']??'')==='purgeGroup')vfPurgeGroup($db,(string)($_GET['tab']??''));
             else vfAction($db,(string)$_POST['do'],array_map('intval',$_POST['ids']??[]),(int)($_POST['target']??0));
             header('Location: ?admin&'.http_build_query(array_diff_key($_GET,['admin'=>1])),true,303);exit;
         }catch(DomainException $e){$message=$e->getMessage();}
@@ -123,9 +229,10 @@ function vfAdmin(PDO $db):void {
     $tab=$_GET['tab']??'pilot';
     vfPanel($db,$nonce,$token,in_array($tab,['pilot','active','queue'],true));
     echo '<nav>';
-    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API'] as $k=>$label)
+    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API','import'=>'Importa'] as $k=>$label)
         echo '<a class="'.($tab===$k?'on':'').'" href="?admin&tab='.$k.'">'.$label.' '.($counts[$k]??'').'</a>';
     echo '</nav><main><b>'.vfHtml($message).'</b>';
+    if($tab==='import'){vfImportProfilesPage($db,$niches,$token);echo '</main></html>';return;}
     if($tab==='meta'){vfMetaPage($token,$nonce);return;}
     if($tab==='posts'){
         echo '<h3>Ultimi 100 · UTC</h3><div class="scroll"><table><thead><tr><th>Post</th><th>Account</th><th>Data</th><th>Formato</th><th>Mi piace</th><th>Views</th><th>Commenti</th><th>Performance</th></tr></thead><tbody>';

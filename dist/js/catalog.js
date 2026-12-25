@@ -54,8 +54,14 @@ export async function fetchCatalog(){
     if(!response.ok)throw Error('Directory unavailable');
     const directory=await response.json();
     if(directory){
-      const allowed=new Map(directory.map(p=>[p.handle,p]));
-      items=rows.filter(p=>allowed.has(p.handle)).map(p=>({...p,...allowed.get(p.handle)}));
+      // The live directory may include accounts absent from the original snapshot.
+      const seed=new Map(rows.map(p=>[p.handle,p]));
+      items=directory.map(entry=>{
+        const handle=entry.handle, row=seed.get(handle);
+        const profile={name:'',country:'',language:'',kind:'c',sub:'',followers:null,date:'',...row,...entry};
+        return {...profile,id:handle,type:'account',state:'active',sample:Number(profile.sample)||0,
+          followers:profile.followers==null?null:Number(profile.followers),date:profile.date||''};
+      });
     }
   }
   return {items,original:expandRows(base,extra),full:!!extra,denied};

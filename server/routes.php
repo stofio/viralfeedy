@@ -64,7 +64,9 @@ if(isset($_GET['admin'])||isset($_GET['directory'])){
         }else{
             header('Content-Type: application/json');
             if(!getenv('VF_DIRECTORY'))exit('null');
-            echo json_encode(vfDb()->query("SELECT handle,avatar,label AS niche,pilot AS sample FROM vf_account JOIN vf_niche ON vf_niche.id=niche WHERE state='active' AND is_public=1")->fetchAll(),JSON_THROW_ON_ERROR);
+            echo json_encode(vfDb()->query("SELECT handle,name,avatar,label AS niche,pilot AS sample,subtopic AS sub,
+                COALESCE(country,'') AS country,COALESCE(lang,'') AS language,COALESCE(kind,'c') AS kind,
+                followers,measured AS date FROM vf_account JOIN vf_niche ON vf_niche.id=niche WHERE state='active' AND is_public=1")->fetchAll(),JSON_THROW_ON_ERROR);
         }
     }catch(Throwable $e){http_response_code(503);exit('Servizio non disponibile');}
     exit;
