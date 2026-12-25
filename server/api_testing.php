@@ -67,8 +67,10 @@ function vfTestStep(array &$r,PDO $db):void{
         $media=$d['media']['data']??[];
         $entry['returned']=count($media);$entry['distribution']=['reel'=>0,'carousel'=>0,'video'=>0,'image'=>0,'unknown'=>0];
         $dates=[];$presence=[];$sample=[];
-        $next=isset($d['media']['paging']['next'])?($d['media']['paging']['cursors']['after']??null):null;
+        $next=$d['media']['paging']['cursors']['after']??null;
+        if(!is_string($next)||$next==='')$next=null;
         $entry['next']=isset($d['media']['paging']['next']);$entry['cursor_available']=$next!==null;
+        $entry['paging_keys']=array_keys($d['media']['paging']??[]);$entry['cursor_keys']=array_keys($d['media']['paging']['cursors']??[]);
         foreach($media as $m){
             $fmt=vfTestFormat($m);$entry['distribution'][$fmt]++;
             if(isset($m['timestamp']))$dates[]=$m['timestamp'];
@@ -94,11 +96,11 @@ function vfTestStep(array &$r,PDO $db):void{
         if(isset($job['field'])&&!isset($presence[$job['field']]))$r['matrix'][$job['field']]=['status'=>'accepted; no records','formats'=>[]];
         if($history){
             $r['pages']++;
-            if($next!==null){
-                if(isset($r['cursors'][$next])||!count($media)){$r['status']='failed';$r['reason']='Cursore ripetuto o pagina vuota con next; verifica la copertura.';}
+            if($next!==null&&count($media)){
+                if(isset($r['cursors'][$next])){$r['status']='failed';$r['reason']='Cursore ripetuto o pagina vuota con next; verifica la copertura.';}
                 else{$r['cursors'][$next]=true;$r['cursor']=$next;}
             }elseif($entry['next']){$r['status']='failed';$r['reason']='Next presente senza cursore accessibile.';}
-            else{$r['index']++;$r['reason']='Fine paginazione accessibile (non prova accesso a post rimossi o privati).';}
+            else{$r['index']++;$r['reason']='Fine paginazione accessibile. Confronta con media_count; non prova accesso a post rimossi o privati.';}
         }else $r['index']++;
     }catch(Throwable $e){
         $code=(int)$e->getCode();$entry['error']=vfMetaMessage($e);$entry['code']=$code;$r['errors']++;$r['consecutive']++;
@@ -178,7 +180,7 @@ function show(s){
  const cards=[['Followers',r.account?.followers],['Media totali',r.account?.media_count],['Richieste',r.requests],['Pagine storiche',r.pages],['Post unici',r.retrieved],['Reels / video / caroselli', [d.reel,d.video,d.carousel].join(' / ')],['Immagini escluse',d.image],['Duplicati',r.duplicates],['Più vecchio',r.oldest],['Più recente',r.newest],['Secondi trascorsi',Math.max(0,Math.floor(Date.now()/1000)-r.started)],['Richieste storiche stimate',r.pages && r.account?.media_count ? Math.ceil(Math.max(0,r.account.media_count-r.retrieved)/(r.retrieved/r.pages||1)):null],['Miglior capacità (eligible/call)',best?best.requested+' → '+best.eligible:null]];
  const summary=$v('vt-summary');summary.replaceChildren();for(const [k,v] of cards){let a=document.createElement('article'),l=document.createElement('small'),p=document.createElement('p');put(l,k);put(p,val(v));a.append(l,p);summary.append(a)}
  const t=$v('vt-rows');t.replaceChildren();row(t,['Test','Richiesti','Ricevuti','Idonei','R/V/C/I/?','ms','Bytes','HTTP','Next','Date','Quota prima → dopo','Chiamate/1000 eligible','Esito'],'th');
- for(const x of r.results){let d=x.distribution||{};row(t,[x.test+(x.field?' '+x.field:''),x.requested,x.returned,x.eligible,[d.reel,d.video,d.carousel,d.image,d.unknown].map(v=>v??'—').join('/'),x.ms,val(x.bytes),val(x.http),x.next?(x.cursor_available?'sì':'senza cursore'):'no',(x.oldest??'—')+' → '+(x.newest??'—'),JSON.stringify(x.usage_before)+' → '+JSON.stringify(x.usage_after),x.eligible?Math.ceil(1000/x.eligible):'—',x.error||'OK'])}
+ for(const x of r.results){let d=x.distribution||{};row(t,[x.test+(x.field?' '+x.field:''),x.requested,x.returned,x.eligible,[d.reel,d.video,d.carousel,d.image,d.unknown].map(v=>v??'—').join('/'),x.ms,val(x.bytes),val(x.http),x.cursor_available?(x.next?'sì':'cursore (senza URL)'):(x.next?'senza cursore':'no'),(x.oldest??'—')+' → '+(x.newest??'—'),JSON.stringify(x.usage_before)+' → '+JSON.stringify(x.usage_after),x.eligible?Math.ceil(1000/x.eligible):'—',x.error||'OK'])}
  put($v('vt-matrix'),JSON.stringify(r.matrix,null,2));put($v('vt-response'),JSON.stringify(r.results.slice(-3),null,2));
  let h=$v('vt-history');h.replaceChildren();for(const old of s.history||[]){let el=document.createElement('details'),su=document.createElement('summary'),p=document.createElement('pre');put(su,'@'+old.handle+' · '+old.mode+' · '+old.status+' · '+old.requests+' calls');put(p,JSON.stringify(old.results,null,2));el.append(su,p);h.append(el)}
  $v('vt-retain').disabled=!r.stored||r.status==='running';$v('vt-resume').disabled=!['paused','stopped','running'].includes(r.status);
