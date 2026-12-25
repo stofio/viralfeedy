@@ -78,13 +78,13 @@ function vfManual(PDO $db,string $token):void{
             $result=vfRun($db,fn($handle)=>vfDiscover(vfVault(),$handle,$limit),$id);
         }
     }catch(Throwable $e){$result=['error'=>vfMetaMessage($e),'stop'=>true];}
-    $stats=$db->query('SELECT COUNT(*) monitored,COUNT(last_ok) synced,COUNT(error) failed FROM vf_monitor')->fetch();
-    echo json_encode($result+$stats+['requests'=>$GLOBALS['vfCalls']??0]+['budget'=>vfBudget($db),'total'=>(int)$db->query('SELECT COUNT(*) FROM vf_post WHERE visible=1')->fetchColumn()]);
+    $stats=$db->query('SELECT COUNT(*) monitored,COUNT(last_ok) synced,COUNT(error) failed FROM vf_monitor WHERE account IN (SELECT id FROM vf_account WHERE niche IN (3,4,6))')->fetch();
+    echo json_encode($result+$stats+['requests'=>$GLOBALS['vfCalls']??0]+['budget'=>vfBudget($db),'total'=>(int)$db->query('SELECT COUNT(*) FROM vf_post WHERE visible=1 AND niche IN (3,4,6)')->fetchColumn()]);
     exit;
 }
 function vfPanel(PDO $db,string $nonce,string $csrf,bool $controls):void{
     $budget=json_encode(vfBudget($db),JSON_HEX_TAG);
-    $last=$db->query("SELECT MAX(last_ok) FROM vf_monitor")->fetchColumn()?:'—';
+    $last=$db->query("SELECT MAX(last_ok) FROM vf_monitor WHERE account IN (SELECT id FROM vf_account WHERE niche IN (3,4,6))")->fetchColumn()?:'—';
     echo '<style nonce="'.$nonce.'">
     body{max-width:1440px;background:#f4f6f8;color:#17212c}header h2{letter-spacing:-1px}
     nav{gap:5px;padding:8px 0}nav a{border-color:transparent;background:transparent;font-weight:600}

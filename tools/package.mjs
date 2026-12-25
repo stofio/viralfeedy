@@ -27,6 +27,7 @@ function add(path,raw) {
 for(const file of readdirSync('dist/assets',{recursive:true,withFileTypes:true})){
   if (!file.isFile())continue;
   const path=file.parentPath.replaceAll('\\','/').replace(/^dist\//,'')+'/'+file.name;
+  if(path.startsWith('assets/catalog/') && !path.endsWith('.txt'))continue;
   add(path,readFileSync('dist/'+path));
 }
 function asset(path) {
@@ -40,7 +41,7 @@ assert.ok(!css.includes('../assets/'));
 const styleUrl = add('site.css',Buffer.from(css));
 
 // Link the six ES modules in dependency order. New imports must be listed here.
-const order = ['selection','catalog','icons','model','store','views','app'];
+const order = ['catalog','icons','model','store','views','app'];
 const files = order.map((name,index) => {
   const source = read('js/'+name+'.js');
   for(const match of source.matchAll(/^import .* from '\.\/(\w+)\.js';$/gm)){

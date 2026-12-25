@@ -23,7 +23,6 @@ export const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 export const extraCount=f=>['minFollowers','measured','language','sample','minLikes','minViews'].filter(k=>f[k]!=='0'&&f[k]).length;
 export const custom=(f,defaults=defaultFilters)=>Object.keys(defaults).some(k=>f[k]!==defaults[k]);
 export const profileURL=p=>'https://www.instagram.com/'+p.handle+'/';
-const highlights=['khaby00','chiaraferragni','massimobottura','fabriziorom','damianodavid','lamborghini','kikomilano','natgeo','favij','soniaperonaci','valeyellow46','gianlucatorre01','gucci','nasa','jayshetty','scuderiaferrari','apple','melrobbins','fedez','gordongram'];
 const compareIt=new Intl.Collator('it',{sensitivity:'base'}).compare;
 export function prepareCatalog(items){
   const byId=new Map(),topics=new Map(),regions=new Set(),languagesUsed=new Set();
@@ -33,12 +32,11 @@ export function prepareCatalog(items){
     if(p.country)regions.add(p.country);
     if(p.language)languagesUsed.add(p.language);
     p.search=clean([p.handle,p.name,p.niche,p.sub,nation(p.country),langName(p.language)].join(' '));
-    const idx=highlights.indexOf(p.id);
-    p.priority=idx>=0?idx:p.sample?100+p.sample:p.country==='IT'?800:1000;
+    p.priority=p.sample?100+p.sample:p.country==='IT'?800:1000;
   }
   items.sort((a,b)=>a.priority-b.priority||(b.followers??-1)-(a.followers??-1)||compareIt(a.handle,b.handle));
   return {byId,items,topics,regions:[...regions].sort((a,b)=>compareIt(nation(a),nation(b))),
-    languages:[...languagesUsed].sort(),niches:[...new Set(topics.values())].sort(compareIt)};
+    languages:[...languagesUsed].sort(),niches:[...new Set(items.map(p=>p.niche))].sort(compareIt)};
 }
 export function filterItems(items,f,term,saved,collection=null,now=Date.now()){
   const text=clean(term).replace(/^@/,'');

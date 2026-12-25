@@ -268,7 +268,7 @@ function help(){
 function sources(){
   const ref=(url,name)=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${name}</a>`;
   show('Fonti e date',`<div class="help credits">
-    <p>Catalogo del 23 dicembre 2026. I profili possono cambiare nome o diventare privati. La disponibilità su Instagram non è verificata in tempo reale.</p>
+    <p>I profili possono cambiare nome o diventare privati. La disponibilità su Instagram non è verificata in tempo reale.</p>
     <p>Le nicchie sono classificazioni editoriali. Paese e lingua sono indicativi e non descrivono il pubblico.</p>
     <p>Follower da ${ref('https://fastsocial.co/most-followed-instagram-accounts','FastSocial Top Charts')}, rilevati dal 29 settembre al 22 dicembre 2026. Apri una scheda per vedere il valore preciso e la data. Le misure mancanti vengono omesse.</p>
     <p>Dati selezionati, uniti e riclassificati da FastSocial e ${ref('https://www.openhistorymap.org/creators/','Open History Map')} con licenza ${ref('https://creativecommons.org/licenses/by/4.0/','CC BY 4.0')}. Altri profili da Wikidata tramite ${ref('https://github.com/siddheshpanditt/InfluenceHub','InfluenceHub')} di Siddhesh Pandit (${ref('assets/catalog/InfluenceHub-LICENSE.txt','MIT')}) e da segnalazioni editoriali.</p>
@@ -451,8 +451,6 @@ async function boot(){
   const catalog=await fetchCatalog();
   full=catalog.full;denied=catalog.denied;
   index=prepareCatalog(catalog.items);
-  // Retain saved profiles, notes and link associations outside discovery.
-  for(const p of prepareCatalog(catalog.original).items)if(!index.byId.has(p.id))index.byId.set(p.id,p);
   await loadDiscovery();
   data=loadWorkspace(new Map([...index.byId,...discoveries]),full);
   refreshLinks();

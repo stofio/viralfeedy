@@ -216,7 +216,7 @@ function vfMetaPage(string $csrf,string $nonce):void{
         '<p>Ultima verifica riuscita · '.gmdate('d/m/Y H:i',$cfg['checked']).' UTC<br>Scadenza · '.(!empty($cfg['expires'])?gmdate('d/m/Y H:i',$cfg['expires']).' UTC':'non comunicata').
         '<br>Quota app all’ultimo test · '.(isset($cfg['quota'])?(int)$cfg['quota'].'%':'non comunicata').'</p>
         <h3>Prova Business Discovery</h3><p>Leggi fino a 5 post di un altro account professionale. Il test non aggiunge profili alla coda.</p>'.
-        $form.'<label>Username da analizzare<input required name="handle" maxlength="31" value="soniaperonaci"></label>
+        $form.'<label>Username da analizzare<input required name="handle" maxlength="31" placeholder="@account"></label>
         <button class="on" name="meta_op" value="test">Verifica e mostra post</button></form>
         <details><summary>Scollega Instagram</summary>'.$form.'<label><input type="checkbox" required> Elimina le credenziali locali e sospendi la raccolta</label>
         <button name="meta_op" value="disconnect">Conferma disconnessione</button></form></details>';
