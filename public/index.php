@@ -360,7 +360,9 @@ function vfMetaFlow(PDO $db,string $csrf):void{
             $_SESSION['notice']='Profilo verificato. Prova Business Discovery prima di avviare la raccolta.';
         }elseif($op==='test'&&!empty($cfg['id'])){
             $handle=strtolower(ltrim(trim($_POST['handle']),'@'));
-            [$data,$quota]=vfDiscover($cfg,$handle,5);
+            if(!preg_match('/^(?!.*\.\.)(?!\.)[a-z0-9._]{1,30}(?<!\.)$/D',$handle))throw new DomainException('Username Instagram non valido.');
+            [$result,$quota]=vfGraph(vfDigits($cfg['id']),['fields'=>"business_discovery.username($handle){media.limit(35){permalink,media_type,view_count}}"],$cfg['token']);
+            $data=$result['business_discovery']+['username'=>$handle];
             $_SESSION['preview']=$data;
             $_SESSION['last_test']=['id'=>$cfg['id'],'checked'=>time(),'quota'=>$quota];
             $_SESSION['notice']='Business Discovery verificato. Anteprima senza importazione.';
@@ -419,7 +421,7 @@ function vfMetaPage(string $csrf,string $nonce):void{
         echo '<h2>@'.vfHtml($cfg['username']).'</h2>'.vfHtml($cfg['method']).' · '.vfHtml($cfg['id']).
         '<p>Ultima verifica riuscita · '.gmdate('d/m/Y H:i',$cfg['checked']).' UTC<br>Scadenza · '.(!empty($cfg['expires'])?gmdate('d/m/Y H:i',$cfg['expires']).' UTC':'non comunicata').
         '<br>Quota app all’ultimo test · '.(isset($cfg['quota'])?(int)$cfg['quota'].'%':'non comunicata').'</p>
-        <h3>Prova Business Discovery</h3><p>Leggi fino a 5 post di un altro account professionale. Il test non aggiunge profili alla coda.</p>'.
+        <h3>Prova Business Discovery</h3><p>Test viste · fino a 35 post di un altro account professionale. Il test non aggiunge profili alla coda.</p>'.
         $form.'<label>Username da analizzare<input required name="handle" maxlength="31" value="soniaperonaci"></label>
         <button class="on" name="meta_op" value="test">Verifica e mostra post</button></form>
         <details><summary>Scollega Instagram</summary>'.$form.'<label><input type="checkbox" required> Elimina le credenziali locali e sospendi la raccolta</label>
@@ -436,7 +438,7 @@ function vfMetaPage(string $csrf,string $nonce):void{
                 $link=$m['permalink']??'';
                 $cover=!empty($m['thumbnail_url'])||(($m['media_type']??'')!=='VIDEO'&&!empty($m['media_url']));
                 echo '<tr>';
-                foreach([($m['media_product_type']??'')==='REELS'?'REEL':($m['media_type']??'—'),substr($m['timestamp']??'',0,10),$m['like_count']??'—',$m['comments_count']??'—',$m['view_count']??'—',$cover?'Sì':'—'] as $v)echo '<td>'.vfHtml($v).'</td>';
+                foreach([($m['media_product_type']??'')==='REELS'?'REEL':($m['media_type']??'—'),substr($m['timestamp']??'',0,10),$m['like_count']??'—',$m['comments_count']??'—',$m['view_count']??(array_key_exists('view_count',$m)?'null':'omesso'),$cover?'Sì':'—'] as $v)echo '<td>'.vfHtml($v).'</td>';
                 echo '<td>'.(preg_match('~^https://(www\\.)?instagram\\.com/~i',$link)?'<a rel="noopener" target="_blank" href="'.vfHtml($link).'">Apri ↗</a>':'—').'</td></tr>';
             }
             echo '</table></div><p>— indica un dato non restituito da Meta.</p>';
