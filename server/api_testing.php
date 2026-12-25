@@ -10,7 +10,9 @@ function vfTestFormat(array $m):string{
 function vfTestPublic(array $s,PDO $db):array{
     $r=$s['run']??null;
     if($r){$r['stored']=count($r['metadata']??[]);unset($r['metadata'],$r['seen'],$r['cursors'],$r['cursor'],$r['plan']);}
-    return ['run'=>$r,'history'=>$s['history']??[],'budget'=>vfBudget($db)];
+    $history=$s['history']??[];
+    foreach($history as &$item)if(($item['id']??null)===($s['archive']['id']??null)){$item['stored']=count($s['archive']['metadata']??[]);$item['retained']=$s['archive']['retained']??null;}unset($item);
+    return ['run'=>$r,'history'=>$history,'budget'=>vfBudget($db)];
 }
 function vfTestStart(array $p):array{
     $h=strtolower(ltrim(trim((string)($p['handle']??'')),'@'));
@@ -145,7 +147,7 @@ function vfTestEndpoint(PDO $db,string $csrf):never{
         $s=vfVault(null,'apitest');$op=$_POST['op']??'status';
         if($op==='start'){
             if(($s['run']['status']??null)==='running')throw new DomainException('Test già in corso.');
-            if(isset($s['run'])){$old=$s['run'];unset($old['metadata'],$old['seen'],$old['cursors'],$old['cursor'],$old['plan']);$s['history']=array_slice(array_merge([$old],$s['history']??[]),0,19);}
+            if(isset($s['run'])){$old=$s['run'];if(!empty($old['metadata'])){$s['archive']=array_intersect_key($old,array_flip(['id','handle','status','account','metadata','retained']));}unset($old['metadata'],$old['seen'],$old['cursors'],$old['cursor'],$old['plan']);$s['history']=array_slice(array_merge([$old],$s['history']??[]),0,19);}
             $s['run']=vfTestStart($_POST);
         }elseif($op==='stop'&&isset($s['run'])&&$s['run']['status']==='running'){$s['run']['status']='stopped';$s['run']['reason']='Stop manuale.';}
         elseif($op==='resume'&&(in_array($s['run']['status']??'',['stopped','paused','running'],true)||(($s['run']['status']??'')==='failed'&&($s['run']['results'][count($s['run']['results'])-1]['test']??null)==='history'&&($s['run']['results'][count($s['run']['results'])-1]['code']??-1)===0&&empty($s['run']['results'][count($s['run']['results'])-1]['http'])))){
@@ -155,8 +157,9 @@ function vfTestEndpoint(PDO $db,string $csrf):never{
             $i=$s['run']['index'];if(($s['run']['plan'][$i]['kind']??'')==='history')$s['run']['plan'][$i]['limit']=vfTestInt($_POST['size']??null,100,1,500);}
         }elseif($op==='step'&&isset($s['run']))vfTestStep($s['run'],$db);
         elseif($op==='retain'){
-            if(($_POST['confirm']??'')!=='RETAIN'||empty($s['run']['metadata']))throw new DomainException('Conferma esplicita richiesta.');
-            $s['run']['retained']=vfTestRetain($db,$s['run']);
+            $slot=isset($_POST['run_id'])?'archive':'run';
+            if(($_POST['confirm']??'')!=='RETAIN'||empty($s[$slot]['metadata'])||($slot==='archive'&&($s[$slot]['id']??null)!==$_POST['run_id']))throw new DomainException('Conferma esplicita richiesta.');
+            $s[$slot]['retained']=vfTestRetain($db,$s[$slot]);
         }
         if($op!=='status')vfVault($s,'apitest');
         echo json_encode(vfTestPublic($s,$db),JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
@@ -185,7 +188,7 @@ function show(s){
  const t=$v('vt-rows');t.replaceChildren();row(t,['Test','Richiesti','Ricevuti','Idonei','R/V/C/I/?','ms','Bytes','HTTP','Next','Date','Quota prima → dopo','Chiamate/1000 eligible','Esito'],'th');
  for(const x of r.results){let d=x.distribution||{};row(t,[x.test+(x.field?' '+x.field:''),x.requested,x.returned,x.eligible,[d.reel,d.video,d.carousel,d.image,d.unknown].map(v=>v??'—').join('/'),x.ms,val(x.bytes),val(x.http),x.cursor_available?(x.next?'sì':'cursore (senza URL)'):(x.next?'senza cursore':'no'),(x.oldest??'—')+' → '+(x.newest??'—'),JSON.stringify(x.usage_before)+' → '+JSON.stringify(x.usage_after),x.eligible?Math.ceil(1000/x.eligible):'—',x.error||'OK'])}
  put($v('vt-matrix'),JSON.stringify(r.matrix,null,2));put($v('vt-response'),JSON.stringify(r.results.slice(-3),null,2));
- let h=$v('vt-history');h.replaceChildren();for(const old of s.history||[]){let el=document.createElement('details'),su=document.createElement('summary'),p=document.createElement('pre');put(su,'@'+old.handle+' · '+old.mode+' · '+old.status+' · '+old.requests+' calls');put(p,JSON.stringify(old.results,null,2));el.append(su,p);h.append(el)}
+ let h=$v('vt-history');h.replaceChildren();for(const old of s.history||[]){let el=document.createElement('details'),su=document.createElement('summary'),p=document.createElement('pre');put(su,'@'+old.handle+' · '+old.mode+' · '+old.status+' · '+old.requests+' calls');put(p,JSON.stringify(old.results,null,2));el.append(su);if(old.stored){let b=document.createElement('button');b.type='button';put(b,'Conserva '+old.stored+' metadata (nascosti)');b.disabled=r.status==='running';b.addEventListener('click',()=>{if(!pending&&confirm('Hai verificato i permessi Meta? I nuovi post saranno nascosti.'))ask('retain',{confirm:'RETAIN',run_id:old.id})});el.append(b)}el.append(p);h.append(el)}
  $v('vt-retain').disabled=!r.stored||r.status==='running';$v('vt-resume').disabled=!['paused','stopped','running'].includes(r.status)&&!(r.status==='failed'&&r.results.at(-1)?.test==='history'&&r.results.at(-1)?.code===0&&!r.results.at(-1)?.http);
  if(r.status!=='running')drive=false;
 }
