@@ -1274,12 +1274,16 @@ ini_set('display_errors','0');
 
 // One-time deployment migration with a fixed dataset and no request parameters.
 function vfSeedCards(PDO $db):void {
+    global $stage;
+    $stage=500;
     $action='Pokémon TCG 20261226';
     $db->beginTransaction();
     try {
         $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE')->fetchColumn();
         if(!vfQuery($db,'SELECT id FROM vf_event WHERE action=? LIMIT 1',[$action])->fetchColumn()){
+            $stage=409;
             vfEnsureNiches($db);
+            $stage=422;
             $data=<<<'CARDS'
 0 en pokelytics tcg_science christyholds getcollectr pokebeardtcg tcg.tracker
 1 en sellmeslabs cc_collectibles_sg retrorewinddd nxtlegaci pokemonpuller acetraineruk chumleecollects jdconsignments
@@ -1311,13 +1315,22 @@ CARDS;
                 }
             }
             if(count($rows)!==240)throw new RuntimeException();
+            foreach(explode(' ','tem4elf nanp90 poketapp make_boredlord mdlsoares_cards fateatwork deekboy33 areestcg minorkeyjazz xzinih') as $handle){
+                $topic=VF_SUBTOPICS[12][9];
+                $rows[$handle]=[$handle,$handle,$topic,$topic,'en',$action.' · lingua indicativa'];
+            }
+            $stage=412;
             $keys=implode(',',array_fill(0,count($rows),'?'));
             $old=vfQuery($db,"SELECT handle FROM vf_account WHERE handle IN ($keys)",array_keys($rows))->fetchAll(PDO::FETCH_COLUMN);
             foreach($old as $handle)unset($rows[strtolower($handle)]);
+            $rows=array_slice($rows,0,240,true);
+            $stage=400;
             $insert=$db->prepare("INSERT INTO vf_account(handle,name,source_topic,subtopic,lang,kind,is_public,niche,state,reason) VALUES(?,?,?,?,?,'c',1,12,'active',?)");
             foreach($rows as $row)$insert->execute($row);
+            $stage=417;
             vfQuery($db,'INSERT INTO vf_event(action,detail) VALUES(?,?)',[$action,count($rows).' nuovi profili']);
         }
+        $stage=424;
         if((int)$db->query("SELECT COUNT(*) FROM vf_account WHERE niche=12 AND state='active' AND is_public=1")->fetchColumn()!==240)throw new RuntimeException();
         $db->commit();
     }catch(Throwable $e){
@@ -1326,7 +1339,8 @@ CARDS;
     }
 }
 if(is_string($_GET['v']??null) && preg_match('/^[a-f0-9]{40}$/D',$_GET['v'])){
-    try{vfSeedCards(vfDb());}catch(Throwable $e){http_response_code(503);exit('Migrazione non completata');}
+    $stage=503;
+    try{vfSeedCards(vfDb());}catch(Throwable $e){http_response_code($stage);exit('Migrazione non completata');}
 }
 
 try{$allowed=vfAccess();}catch(Throwable $e){http_response_code(503);exit('Accesso non disponibile');}
