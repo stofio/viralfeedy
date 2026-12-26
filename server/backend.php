@@ -4,7 +4,8 @@ declare(strict_types=1);
 // IDs 1–8 belong to the original catalog, including its retired categories.
 const VF_NICHES=[
     4=>'Psicologia e crescita personale',6=>'Business e marketing',3=>'Fitness e benessere',
-    9=>'Astrologia e zodiaco',10=>'Tarocchi e divinazione',11=>'Spiritualità ed esoterismo'
+    9=>'Astrologia e zodiaco',10=>'Tarocchi e divinazione',11=>'Spiritualità ed esoterismo',
+    12=>'Pokémon TCG'
 ];
 const VF_SUBTOPICS=[
     9=>['Segni zodiacali','Oroscopo','Tema natale e ascendente','Compatibilità tra segni',
@@ -14,7 +15,18 @@ const VF_SUBTOPICS=[
     11=>['Numerologia e numeri angelici','Manifestazione e legge di attrazione','Risveglio spirituale',
         'Meditazione e mantra','Chakra e aura','Reiki ed energia','Cristalli e pietre',
         'Rituali e magia','Interpretazione dei sogni','Anime gemelle e fiamme gemelle',
-        'Karma e vite passate','Sincronicità e segnali','Angeli e guide spirituali']
+        'Karma e vite passate','Sincronicità e segnali','Angeli e guide spirituali'],
+    12=>['Prezzi e andamento del mercato',
+         'Compravendita e trattative',
+         'Fiere e scambi dal vivo',
+         'Grading, condizioni e autenticità',
+         'Uscite, ristampe e disponibilità',
+         'Negozi, offerte e prodotti sigillati',
+         'Carte giapponesi e importazione',
+         'Spacchettamenti e pull',
+         'Carte vintage e di alto valore',
+         'Collezioni e raccoglitori',
+         'Collezioni per Pokémon']
 ];
 function vfNicheIds():string{return implode(',',array_keys(VF_NICHES));}
 function vfTaxonomy():array{
