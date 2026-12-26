@@ -1,5 +1,5 @@
 set -euo pipefail
-[[ "$SSH_HOST" == 167.99.89.176 ]]
+[[ "$SSH_HOST" == 138.68.132.139 ]]
 key=$(mktemp)
 trap 'rm -f "$key"' EXIT
 printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$key"
