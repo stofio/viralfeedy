@@ -9,12 +9,12 @@ function vfRun(PDO $db,callable $fetch,?int $selected=null):array{
         $paused=$db->query('SELECT paused FROM vf_control WHERE id=1 FOR UPDATE')->fetchColumn();
         $db->exec('UPDATE vf_control SET heartbeat=NOW() WHERE id=1');
         if($selected!==null){
-            $job=vfQuery($db,"SELECT id account,handle FROM vf_account WHERE id=? AND niche IN (3,4,6) AND is_public=1 AND state='active' FOR UPDATE",[$selected])->fetch();
+            $job=vfQuery($db,"SELECT id account,handle FROM vf_account WHERE id=? AND niche IN (".vfNicheIds().") AND is_public=1 AND state='active' FOR UPDATE",[$selected])->fetch();
             if(!$job)throw new DomainException('Solo profili pubblici attivi.');
             vfQuery($db,"INSERT INTO vf_monitor(account,hours,due) VALUES(?,48,NOW()) ON DUPLICATE KEY UPDATE account=account",[$selected]);
             if($db->query('SELECT COUNT(*) FROM vf_monitor')->fetchColumn()>50)throw new DomainException('Limite di 50 profili. Rimuovi un profilo dalla coda.');
         }else{
-            $job=$paused?false:$db->query("SELECT m.*,a.handle FROM vf_monitor m JOIN vf_account a ON a.id=m.account WHERE m.due<=NOW() AND a.niche IN (3,4,6) AND a.state='active' ORDER BY m.due,m.account LIMIT 1 FOR UPDATE")->fetch();
+            $job=$paused?false:$db->query("SELECT m.*,a.handle FROM vf_monitor m JOIN vf_account a ON a.id=m.account WHERE m.due<=NOW() AND a.niche IN (".vfNicheIds().") AND a.state='active' ORDER BY m.due,m.account LIMIT 1 FOR UPDATE")->fetch();
         if(!$job){$db->commit();return [];}
         }
         $id=$job['account'];$lease=bin2hex(random_bytes(16));

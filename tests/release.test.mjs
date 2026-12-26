@@ -21,7 +21,7 @@ test('deployment checks and static asset allowlist',()=>{
   assert.ok(php.includes('sha256-'+createHash('sha256').update(init).digest('base64')));
   assert.ok(!php.includes('file_get_contents('));
   assert.ok(Buffer.byteLength(page)<8000);
-  assert.equal(files.size,9);
+  assert.equal(files.size,7);
   for(const [name,file] of files) {
     assert.ok(name.startsWith(createHash('sha256').update(file.body).digest('hex').slice(0,16)));
   }
@@ -38,9 +38,7 @@ test('production bundle parses and resolves every static reference',()=>{
   assert.ok(![...files.keys()].some(name=>name.endsWith('.webp')));
   assert.ok(!script.includes('https://viralfeedy.com/#catalogo='));
   assert.ok(!/\bfetch\(['"]http/.test(script));
-  for(const key of ['accounts.json','supplement.bin']){
-    const packaged=[...files.entries()].find(([k])=>k.endsWith(key))[1].body;
-    assert.ok(packaged.equals(readFileSync('dist/assets/catalog/'+key)));
-  }
-  assert.ok(files.get([...files.keys()].find(x=>x.endsWith('accounts.json'))).body.length<850000);
+  // The authenticated database directory replaces both static profile files.
+  assert.match(script,/fetch\('\?directory&taxonomy'/);
+  assert.ok(![...files.keys()].some(k=>/accounts\.json|supplement\.bin/.test(k)));
 });

@@ -1,7 +1,51 @@
 <?php
 declare(strict_types=1);
 
-const VF_NICHES=[4=>'Psicologia e crescita personale',6=>'Business e marketing',3=>'Fitness e benessere'];
+// IDs 1–8 belong to the original catalog, including its retired categories.
+const VF_NICHES=[
+    4=>'Psicologia e crescita personale',6=>'Business e marketing',3=>'Fitness e benessere',
+    9=>'Astrologia e zodiaco',10=>'Tarocchi e divinazione',11=>'Spiritualità ed esoterismo'
+];
+const VF_SUBTOPICS=[
+    9=>['Segni zodiacali','Oroscopo','Tema natale e ascendente','Compatibilità tra segni',
+        'Transiti e retrogradi','Fasi lunari','Meme zodiacali'],
+    10=>['Letture dei tarocchi','Tarocchi in amore','Significato degli arcani','Scegli una carta',
+        'Carte oracolo e angeliche','Cartomanzia e sibille','Rune e pendolo','Chiromanzia'],
+    11=>['Numerologia e numeri angelici','Manifestazione e legge di attrazione','Risveglio spirituale',
+        'Meditazione e mantra','Chakra e aura','Reiki ed energia','Cristalli e pietre',
+        'Rituali e magia','Interpretazione dei sogni','Anime gemelle e fiamme gemelle',
+        'Karma e vite passate','Sincronicità e segnali','Angeli e guide spirituali']
+];
+function vfNicheIds():string{return implode(',',array_keys(VF_NICHES));}
+function vfTaxonomy():array{
+    $result=[];
+    foreach(VF_NICHES as $id=>$label)$result[$label]=VF_SUBTOPICS[$id]??[];
+    return $result;
+}
+// Called inside the existing, serialized admin write transactions. Never repurpose a legacy ID.
+function vfEnsureNiches(PDO $db):void{
+    $existing=$db->query('SELECT id,label FROM vf_niche')->fetchAll(PDO::FETCH_KEY_PAIR);
+    foreach(VF_SUBTOPICS as $id=>$_){
+        if(!isset($existing[$id]))vfQuery($db,'INSERT INTO vf_niche(id,label) VALUES(?,?)',[$id,VF_NICHES[$id]]);
+        elseif($existing[$id]!==VF_NICHES[$id])throw new DomainException('Identificativo di nicchia già in uso.');
+    }
+}
+function vfTopicChoice(string $value):array{
+    [$id,$sub]=array_pad(explode(':',$value,2),2,'');
+    if(!array_key_exists($id,[0=>'']+VF_NICHES) || ($sub!==''&&!in_array($sub,VF_SUBTOPICS[$id]??[],true)))
+        throw new DomainException('Sottonicchia non valida.');
+    return [(int)$id,$sub];
+}
+function vfTopicOptions(int $selected=0,string $sub=''):void{
+    foreach(VF_NICHES as $id=>$label){
+        echo '<option value="'.$id.'" '.($selected===$id&&$sub===''?'selected':'').'>'.vfHtml($label).'</option>';
+        if(!isset(VF_SUBTOPICS[$id]))continue;
+        echo '<optgroup label="'.vfHtml($label).'">';
+        foreach(VF_SUBTOPICS[$id] as $topic)
+            echo '<option value="'.vfHtml($id.':'.$topic).'" '.($selected===$id&&$sub===$topic?'selected':'').'>'.vfHtml($topic).'</option>';
+        echo '</optgroup>';
+    }
+}
 function vfDb(): PDO {
     $db=new PDO(getenv('VF_DSN') ?: 'mysql:unix_socket=/run/mysqld/mysqld.sock;dbname=viralfeedy;charset=utf8mb4',
         getenv('VF_USER') ?: 'viralfeedy', getenv('VF_PASS') ?: throw new RuntimeException('Configure VF_PASS'),
@@ -17,7 +61,7 @@ function vfQuery(PDO $db,string $sql,array $args=[]): PDOStatement {
 // Fetch a narrow page first. Fetch captions and cover URLs only for those IDs.
 function vfFeed(PDO $db,string $sort,?int $niche,?string $format,?array $cursor): array {
     $key=['latest'=>'published','views'=>'views','likes'=>'likes','trending'=>'score'][$sort]??throw new InvalidArgumentException();
-    $where="niche IN (3,4,6) AND visible=1 AND $key IS NOT NULL";
+    $where="niche IN (".vfNicheIds().") AND visible=1 AND $key IS NOT NULL";
     $args=[];
     foreach(['niche'=>$niche,'format'=>$format] as $k=>$v){
         if($v!==null){$where.=" AND $k=?";$args[]=$v;}
@@ -31,7 +75,7 @@ function vfFeed(PDO $db,string $sort,?int $niche,?string $format,?array $cursor)
       JOIN vf_post p ON p.id=page.id JOIN vf_account a ON a.id=p.account
       JOIN vf_content c ON c.post=p.id ORDER BY p.$key DESC,p.id DESC",$args)->fetchAll();
 }
-function vfAction(PDO $db,string $action,array $ids,int $niche):void {
+function vfAction(PDO $db,string $action,array $ids,int $niche,string $sub=''):void {
     $db->beginTransaction();
     try {
         $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE');
@@ -40,15 +84,21 @@ function vfAction(PDO $db,string $action,array $ids,int $niche):void {
             vfQuery($db,'INSERT INTO vf_event(action) VALUES(?)',[$action]);
         }else{
             if($niche && !isset(VF_NICHES[$niche]))throw new DomainException("Nicchia non valida");
+            if($action==='Classifica'&&!$niche)throw new DomainException('Scegli una nicchia o una sottonicchia.');
+            if(isset(VF_SUBTOPICS[$niche]))vfEnsureNiches($db);
             if(!$ids || count($ids)>100)throw new DomainException('Seleziona da 1 a 100 profili.');
             foreach($ids as $id){
-                $row=vfQuery($db,'SELECT * FROM vf_account WHERE niche IN (3,4,6) AND id=? FOR UPDATE',[$id])->fetch();
+                $row=vfQuery($db,'SELECT * FROM vf_account WHERE niche IN ('.vfNicheIds().') AND id=? FOR UPDATE',[$id])->fetch();
                 if(!$row)throw new DomainException('Profilo assente');
-                if(in_array($action,['Attiva','Archivia','Revisione'],true)){
+                $target=$niche ?: $row['niche'];
+                $topic=$sub!==''?$sub:((int)$target===(int)$row['niche']?$row['subtopic']:'');
+                if($action==='Classifica'){
+                    vfQuery($db,'UPDATE vf_account SET niche=?,subtopic=? WHERE id=?',[$target,$topic,$id]);
+                    vfQuery($db,'UPDATE vf_post SET niche=? WHERE account=?',[$target,$id]);
+                }elseif(in_array($action,['Attiva','Archivia','Revisione'],true)){
                     $state=['Attiva'=>'active','Archivia'=>'archive','Revisione'=>'review'][$action];
-                    $target=$niche ?: $row['niche'];
                     if($state==='active' && (!$target || !$row['is_public']))throw new DomainException('Serve una nicchia e una fonte pubblica autorizzata.');
-                    vfQuery($db,"UPDATE vf_account SET state=?,niche=?,reason='Scelta admin' WHERE id=?",[$state,$target,$id]);
+                    vfQuery($db,"UPDATE vf_account SET state=?,niche=?,subtopic=?,reason='Scelta admin' WHERE id=?",[$state,$target,$topic,$id]);
                     vfQuery($db,'UPDATE vf_post SET visible=?,niche=COALESCE(?,niche) WHERE account=?',[(int)($state==='active'),$target,$id]);
                     if($state!=='active')vfQuery($db,'DELETE FROM vf_monitor WHERE account=?',[$id]);
                 }elseif($action==='Rimuovi'){
@@ -60,14 +110,14 @@ function vfAction(PDO $db,string $action,array $ids,int $niche):void {
                 }else throw new DomainException('Azione sconosciuta');
                 vfQuery($db,'INSERT INTO vf_event(action,account,detail) VALUES(?,?,?)',[$action,$id,$row['state'].' / '.$row['niche'].' → '.($niche?:'–')]);
             }
-            if($db->query('SELECT COUNT(*) FROM vf_monitor WHERE account IN (SELECT id FROM vf_account WHERE niche IN (3,4,6))')->fetchColumn()>50)throw new DomainException('Limite pilota di 50 profili superato.');
+            if($db->query('SELECT COUNT(*) FROM vf_monitor WHERE account IN (SELECT id FROM vf_account WHERE niche IN ('.vfNicheIds().'))')->fetchColumn()>50)throw new DomainException('Limite pilota di 50 profili superato.');
         }
         $db->commit();
     }catch(Throwable $e){$db->rollBack();throw $e;}
 }
 function vfHtml($s):string{return htmlspecialchars((string)$s,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');}
 function vfV1Snapshot(PDO $db,bool $lock=false):array {
-    $ids=$db->query('SELECT id FROM vf_account WHERE niche IS NULL OR niche NOT IN (3,4,6) ORDER BY id'.($lock?' FOR UPDATE':''))->fetchAll(PDO::FETCH_COLUMN);
+    $ids=$db->query('SELECT id FROM vf_account WHERE niche IS NULL OR niche NOT IN ('.vfNicheIds().') ORDER BY id'.($lock?' FOR UPDATE':''))->fetchAll(PDO::FETCH_COLUMN);
     return [count($ids),hash('sha256',implode(',',$ids))];
 }
 function vfApplyV1(PDO $db):void {
@@ -77,10 +127,11 @@ function vfApplyV1(PDO $db):void {
         [$count,$hash]=vfV1Snapshot($db,true);
         if(!hash_equals($hash,(string)($_POST['snapshot']??'')) || ($_POST['confirm']??'')!=="ELIMINA $count")
             throw new DomainException();
+        vfEnsureNiches($db);
         foreach(['vf_follow','vf_monitor','vf_post'] as $table)
-            $db->exec("DELETE t FROM $table t JOIN vf_account a ON a.id=t.account WHERE a.niche IS NULL OR a.niche NOT IN (3,4,6)");
-        if($db->exec('DELETE FROM vf_account WHERE niche IS NULL OR niche NOT IN (3,4,6)')!==$count)throw new DomainException();
-        $db->exec('DELETE FROM vf_niche WHERE id NOT IN (3,4,6)');
+            $db->exec("DELETE t FROM $table t JOIN vf_account a ON a.id=t.account WHERE a.niche IS NULL OR a.niche NOT IN (".vfNicheIds().")");
+        if($db->exec('DELETE FROM vf_account WHERE niche IS NULL OR niche NOT IN ('.vfNicheIds().')')!==$count)throw new DomainException();
+        $db->exec('DELETE FROM vf_niche WHERE id NOT IN ('.vfNicheIds().')');
         foreach(VF_NICHES as $id=>$label)vfQuery($db,'UPDATE vf_niche SET label=? WHERE id=?',[$label,$id]);
         if($db->query('SELECT id,label FROM vf_niche')->fetchAll(PDO::FETCH_KEY_PAIR)!=VF_NICHES || vfV1Snapshot($db)[0])throw new DomainException();
         vfQuery($db,"INSERT INTO vf_event(action,detail) VALUES('V1',?)",["$count profili eliminati"]);
@@ -156,6 +207,7 @@ function vfCommitProfiles(PDO $db,array $batch):void {
     $db->beginTransaction();
     try{
         $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE');
+        vfEnsureNiches($db);
         $counts=[];$total=0;
         foreach(array_chunk($batch['rows'],125) as $rows){
             $params=[];$slots=[];
@@ -191,6 +243,10 @@ function vfImportProfilesPage(PDO $db,array $niches,string $csrf):void {
       <input name="profiles" type="file" accept=".csv,text/csv" aria-label="File CSV" required>
       <button name="do" value="previewProfiles">Controlla CSV</button></form>
       <p><small>CSV UTF-8 · massimo 5.000 righe · 900 KB · intestazione <code>handle,name,niche,subtopic,lang,source</code></small></p>';
+    echo '<details><summary>Nicchie e sottonicchie per il CSV</summary>';
+    foreach(vfTaxonomy() as $label=>$topics)
+        echo '<p><b>'.vfHtml($label).'</b><br>'.vfHtml($topics?implode(' · ',$topics):'Sottonicchia libera').'</p>';
+    echo '</details>';
     $batch=$_SESSION['vf_import']??null;
     if(!$batch || $batch['until']<time()){unset($_SESSION['vf_import']);return;}
     $count=count($batch['rows']);
@@ -231,15 +287,15 @@ function vfAdmin(PDO $db):void {
                 }
             }elseif(($_POST['do']??'')==='applyV1')vfApplyV1($db);
             elseif(($_POST['do']??'')==='purgeGroup')vfPurgeGroup($db,(string)($_GET['tab']??''));
-            else vfAction($db,(string)$_POST['do'],array_map('intval',$_POST['ids']??[]),(int)($_POST['target']??0));
+            else vfAction($db,(string)$_POST['do'],array_map('intval',$_POST['ids']??[]),...vfTopicChoice((string)($_POST['target']??'0')));
             header('Location: ?admin&'.http_build_query(array_diff_key($_GET,['admin'=>1])),true,303);exit;
         }catch(DomainException $e){$message=$e->getMessage();}
     }
     $control=$db->query('SELECT * FROM vf_control')->fetch();
     $niches=VF_NICHES;
-    $counts=$db->query('SELECT state,COUNT(*) FROM vf_account WHERE niche IN (3,4,6) GROUP BY state')->fetchAll(PDO::FETCH_KEY_PAIR);
-    $stats=$db->query('SELECT COUNT(*) monitored,COUNT(last_ok) synced,COUNT(error) errors,SUM(due<=NOW()) waiting FROM vf_monitor WHERE account IN (SELECT id FROM vf_account WHERE niche IN (3,4,6))')->fetch();
-    $posts=$db->query('SELECT COUNT(*) FROM vf_post WHERE visible=1 AND niche IN (3,4,6)')->fetchColumn();
+    $counts=$db->query('SELECT state,COUNT(*) FROM vf_account WHERE niche IN ('.vfNicheIds().') GROUP BY state')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $stats=$db->query('SELECT COUNT(*) monitored,COUNT(last_ok) synced,COUNT(error) errors,SUM(due<=NOW()) waiting FROM vf_monitor WHERE account IN (SELECT id FROM vf_account WHERE niche IN ('.vfNicheIds().'))')->fetch();
+    $posts=$db->query('SELECT COUNT(*) FROM vf_post WHERE visible=1 AND niche IN ('.vfNicheIds().')')->fetchColumn();
     $nonce=base64_encode(random_bytes(18));
     header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; connect-src 'self'; img-src https://*.cdninstagram.com https://*.fbcdn.net; form-action 'self' https://www.facebook.com; frame-ancestors 'none'; base-uri 'none'");
     echo '<!doctype html><html lang="it"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Viralfeedy · Admin</title><style nonce="'.$nonce.'">
@@ -264,17 +320,18 @@ function vfAdmin(PDO $db):void {
     if($tab==='active'){
         [$outside,$hash]=vfV1Snapshot($db);
         $labels=$db->query('SELECT id,label FROM vf_niche')->fetchAll(PDO::FETCH_KEY_PAIR);
-        if($outside || $labels!=VF_NICHES)echo '<form method="post"><input type=hidden name=csrf value="'.$token.'"><input type=hidden name=snapshot value="'.$hash.'">V1 · Elimina definitivamente '.$outside.' profili fuori nicchia, i relativi post, monitoraggi, collegamenti e le vecchie nicchie. <input required name=confirm placeholder="ELIMINA '.$outside.'"><button name=do value=applyV1>Applica V1</button></form>';
-        else echo '<p>V1 · 3 nicchie · 0 profili fuori nicchia</p>';
-        foreach($db->query("SELECT niche,COUNT(*) total FROM vf_account WHERE state='active' AND niche IN (3,4,6) GROUP BY niche") as $item)
-            echo '<small>'.vfHtml(VF_NICHES[$item['niche']]).' · '.$item['total'].'</small> &nbsp; ';
+        if($outside || array_diff_assoc($labels,VF_NICHES))echo '<form method="post"><input type=hidden name=csrf value="'.$token.'"><input type=hidden name=snapshot value="'.$hash.'">V1 · Elimina definitivamente '.$outside.' profili fuori nicchia, i relativi post, monitoraggi, collegamenti e le vecchie nicchie. <input required name=confirm placeholder="ELIMINA '.$outside.'"><button name=do value=applyV1>Applica V1</button></form>';
+        else echo '<p>'.count($niches).' nicchie · 0 profili fuori nicchia</p>';
+        $totals=$db->query("SELECT niche,COUNT(*) FROM vf_account WHERE state='active' AND niche IN (".vfNicheIds().") GROUP BY niche")->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach($niches as $id=>$label)
+            echo '<small>'.vfHtml($label).' · '.($totals[$id]??0).'</small> &nbsp; ';
     }
     if($tab==='import'){vfImportProfilesPage($db,$niches,$token);echo '</main></html>';return;}
     if($tab==='meta'){vfMetaPage($token,$nonce);return;}
     if($tab==='api_testing'){vfTestPage($db,$nonce,$token);return;}
     if($tab==='posts'){
         echo '<h3>Ultimi 100 · UTC</h3><div class="scroll"><table><thead><tr><th>Post</th><th>Account</th><th>Data</th><th>Formato</th><th>Mi piace</th><th>Views</th><th>Commenti</th><th>Performance</th></tr></thead><tbody>';
-        foreach($db->query('SELECT published,handle,format,likes,views,comments,score,thumbnail,permalink FROM vf_post p JOIN vf_account a ON p.account=a.id JOIN vf_content c ON c.post=p.id WHERE a.niche IN (3,4,6) ORDER BY published DESC LIMIT 100') as $r){
+        foreach($db->query('SELECT published,handle,format,likes,views,comments,score,thumbnail,permalink FROM vf_post p JOIN vf_account a ON p.account=a.id JOIN vf_content c ON c.post=p.id WHERE a.niche IN ('.vfNicheIds().') ORDER BY published DESC LIMIT 100') as $r){
             $cover='Apri ↗';
             if(preg_match('~^https://[a-z0-9.-]+[.](cdninstagram[.]com|fbcdn[.]net)/~i',$r['thumbnail']??''))
                 $cover='<img width="48" height="60" loading="lazy" referrerpolicy="no-referrer" alt="Apri" src="'.vfHtml($r['thumbnail']).'">';
@@ -289,7 +346,7 @@ function vfAdmin(PDO $db):void {
         return;
     }
     if($tab==='logs'){
-        $sql='SELECT created,handle,action,detail FROM vf_event LEFT JOIN vf_account ON account=vf_account.id WHERE account IS NULL OR niche IN (3,4,6) ORDER BY vf_event.id DESC LIMIT 100';
+        $sql='SELECT created,handle,action,detail FROM vf_event LEFT JOIN vf_account ON account=vf_account.id WHERE account IS NULL OR niche IN ('.vfNicheIds().') ORDER BY vf_event.id DESC LIMIT 100';
         echo '<h3>Ultimi 100 · UTC</h3>';
         foreach($db->query($sql) as $r)echo '<p>'.vfHtml(implode(' · ',array_map(fn($x)=>$x??'–',$r))).'</p>';
         return;
@@ -315,18 +372,21 @@ function vfAdmin(PDO $db):void {
         <button name="do" value="purgeGroup">Elimina definitivamente</button></form></details>';
     }
     $cond=match($tab){ 'pilot'=>"pilot IS NOT NULL AND state='active'",'queue'=>'m.account IS NOT NULL','archive'=>"state='archive'",'review'=>"state='review'",default=>"state='active'"};
-    $args=[];$q=trim((string)($_GET['q']??''));$n=(int)($_GET['n']??0);
+    $args=[];$q=trim((string)($_GET['q']??''));
+    try{[$n,$sub]=vfTopicChoice((string)($_GET['n']??'0'));}
+    catch(DomainException){$n=0;$sub='';}
     if($q!==''){$cond.=' AND (handle LIKE ? OR name LIKE ?)';$args[]='%'.$q.'%';$args[]='%'.$q.'%';}
     if($n){$cond.=' AND niche=?';$args[]=$n;}
+    if($sub!==''){$cond.=' AND subtopic=?';$args[]=$sub;}
     $page=max(0,min(5000,(int)($_GET['p']??0)));
     $order=match($tab){'pilot'=>'pilot','queue'=>'due',default=>'handle'};
-    $rows=vfQuery($db,"SELECT a.*,m.*,(SELECT COUNT(*) FROM vf_post WHERE account=a.id) num FROM vf_account a LEFT JOIN vf_monitor m ON a.id=m.account WHERE a.niche IN (3,4,6) AND $cond ORDER BY $order,a.id LIMIT 51 OFFSET ".($page*50),$args)->fetchAll();
-    echo '<form><input type=hidden name=admin><input type=hidden name=tab value="'.vfHtml($tab).'"><input name=q placeholder="Nome o username" value="'.vfHtml($q).'"><select name=n><option value=0>Tutte le nicchie</option>';
-    foreach($niches as $i=>$s)echo '<option value="'.$i.'" '.($n===$i?'selected':'').'>'.vfHtml($s).'</option>';
-    echo '</select><button>Cerca</button></form><hr><form method=post><input type=hidden name=csrf value="'.$token.'"><select name=target><option value=0>Mantieni nicchia</option>';
-    foreach($niches as $i=>$s)echo '<option value="'.$i.'">'.vfHtml($s).'</option>';
+    $rows=vfQuery($db,"SELECT a.*,m.*,(SELECT COUNT(*) FROM vf_post WHERE account=a.id) num FROM vf_account a LEFT JOIN vf_monitor m ON a.id=m.account WHERE a.niche IN (".vfNicheIds().") AND $cond ORDER BY $order,a.id LIMIT 51 OFFSET ".($page*50),$args)->fetchAll();
+    echo '<form><input type=hidden name=admin><input type=hidden name=tab value="'.vfHtml($tab).'"><input name=q placeholder="Nome o username" value="'.vfHtml($q).'"><select name=n aria-label="Filtra per nicchia o sottonicchia"><option value=0>Tutte le nicchie</option>';
+    vfTopicOptions($n,$sub);
+    echo '</select><button>Cerca</button></form><hr><form method=post><input type=hidden name=csrf value="'.$token.'"><select name=target aria-label="Assegna nicchia o sottonicchia"><option value=0>Mantieni nicchia</option>';
+    vfTopicOptions();
     echo '</select><select name=do required><option value="">Azione sui selezionati</option>';
-    foreach(['Attiva','Revisione','Archivia','Rimuovi'] as $v)
+    foreach(['Classifica','Attiva','Revisione','Archivia','Rimuovi'] as $v)
         echo '<option value="'.$v.'">'.(is_numeric($v)?"Monitora ogni $v h":($v==='Rimuovi'?'Sospendi monitoraggio':$v)).'</option>';
     echo '</select><button class=on>Applica</button><div><table><tr><th></th><th>Profilo</th><th>Nicchia</th><th>Stato</th><th>Post</th><th>Ultimo aggiornamento UTC</th><th>Errore</th></tr>';
     foreach(array_slice($rows,0,50) as $r){

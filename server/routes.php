@@ -49,7 +49,7 @@ if(isset($_GET['posts'])){
         $rows=vfDb()->query("SELECT a.handle,p.format,UNIX_TIMESTAMP(p.published) posted,DATE(p.published) published,p.likes,p.views,p.comments,p.score,
             LEFT(c.caption,500) caption,c.permalink url,c.thumbnail
             FROM vf_post p JOIN vf_account a ON a.id=p.account JOIN vf_content c ON c.post=p.id
-            WHERE a.niche IN (3,4,6) AND p.visible=1 AND a.is_public=1 AND a.state='active'
+            WHERE a.niche IN (".vfNicheIds().") AND p.visible=1 AND a.is_public=1 AND a.state='active'
             ORDER BY p.published DESC,p.id DESC LIMIT 1250")->fetchAll();
         echo json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
     }catch(Throwable $e){http_response_code(503);echo '[]';}
@@ -64,9 +64,12 @@ if(isset($_GET['admin'])||isset($_GET['directory'])){
         }else{
             header('Content-Type: application/json');
             if(!getenv('VF_DIRECTORY'))exit('null');
-            echo json_encode(vfDb()->query("SELECT handle,name,avatar,CASE niche WHEN 4 THEN 'Psicologia e crescita personale' WHEN 6 THEN 'Business e marketing' ELSE 'Fitness e benessere' END AS niche,pilot AS sample,subtopic AS sub,
+            $rows=vfDb()->query("SELECT handle,name,avatar,niche,pilot AS sample,subtopic AS sub,
                 COALESCE(country,'') AS country,COALESCE(lang,'') AS language,COALESCE(kind,'c') AS kind,
-                followers,measured AS date FROM vf_account JOIN vf_niche ON vf_niche.id=niche WHERE niche IN (3,4,6) AND state='active' AND is_public=1")->fetchAll(),JSON_THROW_ON_ERROR);
+                followers,measured AS date FROM vf_account WHERE niche IN (".vfNicheIds().") AND state='active' AND is_public=1")->fetchAll();
+            foreach($rows as &$row)$row['niche']=VF_NICHES[$row['niche']];
+            unset($row);
+            echo json_encode(isset($_GET['taxonomy'])?['items'=>$rows,'taxonomy'=>vfTaxonomy()]:$rows,JSON_THROW_ON_ERROR);
         }
     }catch(Throwable $e){http_response_code(503);exit('Servizio non disponibile');}
     exit;

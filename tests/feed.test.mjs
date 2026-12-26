@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { expandRows, unlockCatalog } from '../dist/js/catalog.js';
+import { expandRows, unlockCatalog } from './snapshot.mjs';
+import {fetchCatalog} from '../dist/js/catalog.js';
 import { defaultFilters, feedDefaults, prepareCatalog, filterItems, linkRecord, combineLink, toggleSave, assignFolders, esc } from '../dist/js/model.js';
 import { loadWorkspace, persist } from '../dist/js/store.js';
 import { card, subs, detail, filterBar, advanced } from '../dist/js/views.js';
@@ -22,7 +23,7 @@ test('public profiles, unique handles and per-account measurements',()=>{
   for(const p of data.items){
     assert.match(p.handle,/^[a-z0-9_.]{1,30}$/);
     assert.equal(p.followers==null,!p.date);
-    assert.equal(data.topics.get(p.sub),p.niche);
+    assert.ok(data.topics.get(p.sub).has(p.niche));
   }
 });
 test('search, niche, subniche and ranking',()=>{
@@ -119,4 +120,30 @@ test('launch selection keeps a reversible archive and a 50-profile cohort',()=>{
   assert.equal(active.filter(p=>p.sample).length,50);
   assert.equal(all.find(p=>p.handle==='cristiano').state,'archive');
   assert.equal(all.length,base.rows.length);
+});
+
+test('directory shows empty niches, scopes shared topics and filters profiles and posts',async t=>{
+  const tarot='Tarocchi e divinazione',astro='Astrologia e zodiaco',spirit='Spiritualità ed esoterismo';
+  const taxonomy={[tarot]:['Tarocchi in amore'],[astro]:['Segni zodiacali'],[spirit]:['Rituali e magia']};
+  const items=[
+    {handle:'cards',niche:tarot,sub:'Tarocchi in amore'},
+    {handle:'stars',niche:astro,sub:'Segni zodiacali'},
+    {handle:'other',niche:'Altro',sub:'Segni zodiacali'}
+  ].map(p=>({...p,country:'',language:'it'}));
+  globalThis.location={hash:''};
+  t.after(()=>{delete globalThis.location});
+  t.mock.method(globalThis,'fetch',async url=>{
+    assert.equal(url,'?directory&taxonomy');
+    return Response.json({taxonomy,items});
+  });
+  const directory=await fetchCatalog(), index=prepareCatalog(directory.items,directory.taxonomy);
+  assert.deepEqual(index.topics.get('Segni zodiacali'),new Set([astro,'Altro']));
+  assert.ok(index.niches.includes(spirit));
+  assert.deepEqual(Object.keys(subs(index,{niche:spirit})),['','Rituali e magia']);
+  assert.deepEqual(Object.keys(subs(index,{niche:astro})),['','Segni zodiacali']);
+  assert.match(filterBar(index,{...feedDefaults,niche:tarot},false,true,true),/Tarocchi in amore/);
+  const f={...defaultFilters,niche:tarot,sub:'Tarocchi in amore'};
+  assert.deepEqual(filterItems(index.items,f,'',[]).map(x=>x.handle),['cards']);
+  const posts=index.items.map(p=>combineLink({type:'reel',caption:'',url:'',id:'reel-'+p.id},p));
+  assert.deepEqual(filterItems(posts,{...f,type:'reel'},'',[]).map(x=>x.handle),['cards']);
 });

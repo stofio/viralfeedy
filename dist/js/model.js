@@ -24,11 +24,20 @@ export const extraCount=f=>['minFollowers','measured','language','sample','minLi
 export const custom=(f,defaults=defaultFilters)=>Object.keys(defaults).some(k=>f[k]!==defaults[k]);
 export const profileURL=p=>'https://www.instagram.com/'+p.handle+'/';
 const compareIt=new Intl.Collator('it',{sensitivity:'base'}).compare;
-export function prepareCatalog(items){
+export function prepareCatalog(items,taxonomy={}){
   const byId=new Map(),topics=new Map(),regions=new Set(),languagesUsed=new Set();
+  const niches=new Set(Object.keys(taxonomy));
+  function addTopic(sub,niche){
+    if(!topics.has(sub))topics.set(sub,new Set());
+    topics.get(sub).add(niche);
+  }
+  for(const [niche,subs] of Object.entries(taxonomy)){
+    for(const sub of subs)addTopic(sub,niche);
+  }
   for(const p of items){
     byId.set(p.id,p);
-    topics.set(p.sub,p.niche);
+    niches.add(p.niche);
+    if(p.sub)addTopic(p.sub,p.niche);
     if(p.country)regions.add(p.country);
     if(p.language)languagesUsed.add(p.language);
     p.search=clean([p.handle,p.name,p.niche,p.sub,nation(p.country),langName(p.language)].join(' '));
@@ -36,7 +45,7 @@ export function prepareCatalog(items){
   }
   items.sort((a,b)=>a.priority-b.priority||(b.followers??-1)-(a.followers??-1)||compareIt(a.handle,b.handle));
   return {byId,items,topics,regions:[...regions].sort((a,b)=>compareIt(nation(a),nation(b))),
-    languages:[...languagesUsed].sort(),niches:[...new Set(items.map(p=>p.niche))].sort(compareIt)};
+    languages:[...languagesUsed].sort(),niches:[...niches].sort(compareIt)};
 }
 export function filterItems(items,f,term,saved,collection=null,now=Date.now()){
   const text=clean(term).replace(/^@/,'');

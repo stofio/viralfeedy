@@ -352,7 +352,10 @@ document.addEventListener('change',e=>{
   if(!e.target.closest('#filters'))return;
   readDraft();
   if(e.target.name==='niche')draft.sub='';
-  if(e.target.name==='sub' && draft.sub)draft.niche=index.topics.get(draft.sub);
+  if(e.target.name==='sub' && draft.sub && !draft.niche){
+    const parents=index.topics.get(draft.sub);
+    if(parents.size===1)draft.niche=[...parents][0];
+  }
   const name=e.target.name;
   renderBar();
   $('#filters').elements.namedItem(name)?.focus({preventScroll:true});
@@ -450,7 +453,7 @@ for(const node of $$('[data-icon]')) node.innerHTML=icon(node.dataset.icon);
 async function boot(){
   const catalog=await fetchCatalog();
   full=catalog.full;denied=catalog.denied;
-  index=prepareCatalog(catalog.items);
+  index=prepareCatalog(catalog.items,catalog.taxonomy);
   await loadDiscovery();
   data=loadWorkspace(new Map([...index.byId,...discoveries]),full);
   refreshLinks();

@@ -13,7 +13,7 @@ function field(name,label,choices,value,pic=''){
 function check(name,label,on){
   return `<label class="check"><input type="checkbox" name="${name}" ${on?'checked':''}><span>${esc(label)}</span></label>`;
 }
-export const subs=(index,f)=>({'':'Sottonicchia',...pairs([...index.topics.keys()].filter(x=>!f.niche||index.topics.get(x)===f.niche).sort((a,b)=>a.localeCompare(b,'it')))});
+export const subs=(index,f)=>({'':'Sottonicchia',...pairs([...index.topics.keys()].filter(x=>!f.niche||index.topics.get(x).has(f.niche)).sort((a,b)=>a.localeCompare(b,'it')))});
 export function filterBar(index,f,folded,feed,discover=false){
   const formats=discover?[['reel','reel','Reel'],['carousel','layers','Caroselli']]:feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
   const value=feed?f.type:f.country;
