@@ -35,4 +35,9 @@ $budget['usage']['total_time']=45;
 check(vfBatchSize(0,$budget)===100,'Reduce near threshold');
 $budget['usage']['total_time']=50;
 check(vfBatchSize(0,$budget)===50,'Reduce again before cooldown');
+$prior=['todo'=>[[1,'one','keep'],[2,'two','exclude'],[4,'four',null]],'errors'=>['three'=>'unavailable','five'=>'other']];
+$astro=vfBatchAstrology($prior,[['id'=>1,'handle'=>'one','niche'=>9],['id'=>2,'handle'=>'two','niche'=>10],
+    ['id'=>3,'handle'=>'three','niche'=>9],['id'=>4,'handle'=>'four','niche'=>9]],['200 letti · 116 nuovi']);
+check($astro['todo']===[[4,'four',null],[1,'one','keep']] && $astro['checked']===2 && $astro['total']===3,'Only zodiac, preserve history');
+check($astro['parked']===$prior && $astro['added']===116 && count($astro['errors'])===1 && str_ends_with(vfBatchTarget($astro),' AND niche=9'),'Scope guard and counters');
 echo "Testing bounds and format fixtures passed\n";

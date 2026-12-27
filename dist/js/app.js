@@ -482,6 +482,10 @@ async function boot(){
   data=loadWorkspace(index.byId,full);
   refreshLinks();
   await restoreDiscovery();
+  const zodiac=new URLSearchParams(location.search).get('zodiac');
+  if(['top','1m'].includes(zodiac)&&index.niches.includes('Astrologia e zodiaco')){
+    applied.esplora={...feedDefaults,type:'reel',niche:'Astrologia e zodiaco',sort:'views',minViews:zodiac==='1m'?'1000000':''};
+  }
   if(location.hash==='#main')history.replaceState(null,'',location.pathname+location.search);
   route();
   if(denied)show('Accesso al catalogo','<p>Il catalogo pubblico è disponibile. Riapri il link riservato originale in un browser aggiornato per accedere alla selezione completa.</p>');

@@ -35,13 +35,49 @@ function vfBatchLaunch():bool{
         [['file','/dev/null','r'],$null,$null],$pipes,null,$env);
     return is_resource($job)&&proc_close($job)===0;
 }
+// Narrow a paused run without refetching the first pages or dropping cursors.
+// The original checkpoint stays encrypted and is never scheduled by this run.
+function vfBatchAstrology(array $prior,array $accounts,array $events):array{
+    $accounts=array_values(array_filter($accounts,fn($a)=>(int)$a['niche']===9));
+    $s=vfBatchPlan($accounts);
+    $s['scope']=9;$s['parked']=$prior;$s['source']=$prior['source']??null;
+    $remaining=[];$pages=[];
+    foreach($prior['todo']??[] as [$id,$handle,$cursor]){
+        if($cursor!==null)$pages[$id]=[$id,$handle,$cursor];
+    }
+    $history=[];
+    foreach($s['todo'] as $row){
+        [$id,$handle]=$row;
+        if(isset($pages[$id])&&$pages[$id][1]===$handle){
+            $history[]=$pages[$id];$s['checked']++;
+        }elseif(isset($prior['errors'][$handle])){
+            $s['errors'][$handle]=$prior['errors'][$handle];$s['checked']++;
+        }else $remaining[]=$row;
+    }
+    $s['todo']=array_merge($remaining,$history);
+    if(!$s['todo'])throw new DomainException('Nessun profilo in coda.');
+    foreach($events as $e){
+        if(preg_match('/^([0-9]+) letti · ([0-9]+) nuovi$/D',$e,$m)){
+            $s['pages']++;$s['read']+=(int)$m[1];$s['added']+=(int)$m[2];
+        }
+    }
+    return $s;
+}
+function vfBatchTarget(array $s):string{
+    return VF_BATCH_TARGET.(($s['scope']??null)===9?' AND niche=9':'');
+}
 function vfBatchAction(PDO $db,string $do):void{
     vfBatchLock($db,function()use($db,$do){
         $s=vfVault(null,'backfill');
         if($do==='pause' && ($s['status']??'')==='active'){
             vfBatchPause($s,'Pausa manuale.');
         }else{
-            if($do==='start' && !$s){
+            if($do==='astrology' && ($s['status']??'')==='paused' && !isset($s['scope'])){
+                $accounts=$db->query("SELECT id,handle,niche FROM vf_account WHERE ".VF_BATCH_TARGET." AND niche=9 ORDER BY followers DESC,id")->fetchAll();
+                $events=vfQuery($db,"SELECT e.detail FROM vf_event e JOIN vf_account a ON e.account=a.id
+                    WHERE e.action='Storico' AND a.niche=9 AND e.created>=FROM_UNIXTIME(?)",[$s['created']])->fetchAll(PDO::FETCH_COLUMN);
+                $s=vfBatchAstrology($s,$accounts,$events);
+            }elseif($do==='start' && !$s){
                 $s=vfBatchPlan($db->query("SELECT id,handle,niche FROM vf_account WHERE ".VF_BATCH_TARGET." ORDER BY followers DESC,id")->fetchAll());
             }elseif($do!=='resume'||!$s||!$s['todo']||($s['status']==='active'&&$s['beat']>time()-105)){
                 throw new DomainException('Aggiorna lo stato prima di procedere.');
@@ -130,7 +166,7 @@ function vfBatchStep(PDO $db,array &$s):void{
     }
     if(time()<$s['after']){$s['note']='Attesa fino alle '.gmdate('H:i:s',$s['after']).' UTC.';return;}
     [$id,$handle,$cursor]=$s['todo'][0];
-    $sql="SELECT * FROM vf_account WHERE id=? AND handle=? AND ".VF_BATCH_TARGET;
+    $sql="SELECT * FROM vf_account WHERE id=? AND handle=? AND ".vfBatchTarget($s);
     if(!vfQuery($db,$sql,[$id,$handle])->fetch()){vfBatchAdvance($s,null,'Profilo modificato o inattivo');return;}
     $s['after']=time()+6;
     $limit=vfBatchSize($s['tries'],$b);
@@ -195,14 +231,15 @@ function vfBatchLoop():void{
 function vfBatchPage(PDO $db,string $csrf):void{
     $s=vfVault(null,'backfill');
     $cfg=vfVault();$linked=!empty($cfg['token'])&&!empty($cfg['id']);
-    $targets=$db->query("SELECT niche,COUNT(*) n FROM vf_account WHERE ".VF_BATCH_TARGET." GROUP BY niche ORDER BY niche")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $scope=($s['scope']??null)===9?'9':'9,10,11';
+    $targets=$db->query("SELECT niche,COUNT(*) n FROM vf_account WHERE ".vfBatchTarget($s)." GROUP BY niche ORDER BY niche")->fetchAll(PDO::FETCH_KEY_PAIR);
     $coverage=$db->query("SELECT a.niche,COUNT(DISTINCT a.id) profiles,
         SUM(p.format IN ('reel','video')) videos,
         SUM(p.format IN ('reel','video') AND p.views IS NULL) missing_views,
         SUM(p.format IN ('reel','video') AND p.views>=1000000) million,
         SUM(p.format='carousel') carousels
         FROM vf_account a JOIN vf_post p ON p.account=a.id
-        WHERE a.niche IN (9,10,11) AND a.state='active' AND a.is_public=1 AND p.visible=1
+        WHERE a.niche IN ($scope) AND a.state='active' AND a.is_public=1 AND p.visible=1
         GROUP BY a.niche")->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     echo '<h2>Raccolta dello storico</h2><section>';
     foreach($targets as $id=>$count){
@@ -223,9 +260,11 @@ function vfBatchPage(PDO $db,string $csrf):void{
         $label=['active'=>'Attiva','paused'=>'In pausa','done'=>'Terminata'][$s['status']];
         if($stale)$label=$s['beat']?'Processo non aggiornato':'In attesa del processo';
         echo '<strong>'.$label.'</strong><span>'.vfHtml($s['note']).'</span>';
+        if($s['status']==='paused'&&!isset($s['scope']))echo '<button class="on" name="do" value="astrology">Raccogli solo Astrologia e zodiaco</button>';
         if($active)echo '<button name="do" value="pause">Pausa raccolta</button>';
         if($s['todo']&&(!$active||$stale))echo '<button name="do" value="resume">Riprendi raccolta</button>';
     }
+    if($scope==='9')echo '<a href="/?zodiac=top#esplora">Più visti ↗</a> <a href="/?zodiac=1m#esplora">Solo 1M+ ↗</a> ';
     echo '<a href="?admin&tab=backfill">Aggiorna stato</a> <a href="/#esplora">Apri Esplora ↗</a></form>';
     if($s){
         echo '<section>';
