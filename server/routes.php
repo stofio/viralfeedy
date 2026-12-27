@@ -104,11 +104,74 @@ if(isset($_GET['directory']) || isset($_GET['admin'])){
     try{vfSeedCards(vfDb());}
     catch(Throwable $e){error_log('Viralfeedy: Pokémon TCG import pending. Check directory database configuration and grants.');}
 }
+// Apply filters before paging. Limit the wide caption/thumbnail fetch to one page.
+function vfBrowse(PDO $db,array $r):array{
+    $f=$r['filters']??[];
+    $saved=!empty($r['restore']);
+    $order=['recent'=>'published','likes'=>'likes','views'=>'views','comments'=>'comments','score'=>'score'][$f['sort']??'']??'published';
+    $where="p.visible=1 AND a.is_public=1 AND a.state='active' AND a.niche IN (".vfNicheIds().")";
+    $join=" FROM vf_post p JOIN vf_account a ON a.id=p.account";
+    $args=[];
+    if(!$saved){
+        $where.=match($f['type']??'reel'){
+            'carousel'=>" AND p.format='carousel'",
+            default=>" AND p.format IN ('reel','video')"
+        };
+        if(!empty($f['niche'])){$where.=' AND a.niche=?';$args[]=array_search($f['niche'],VF_NICHES,true)?:0;}
+        foreach(['sub'=>'subtopic','country'=>'country','language'=>'lang'] as $k=>$col){
+            if(!empty($f[$k])){$where.=" AND a.$col=?";$args[]=$f[$k];}
+        }
+        foreach(['minLikes'=>'p.likes','minViews'=>'p.views','minFollowers'=>'a.followers'] as $k=>$col){
+            if(is_numeric($f[$k]??'')){$where.=" AND $col>=?";$args[]=max(0,(int)$f[$k]);}
+        }
+        if(!empty($f['sample']))$where.=" AND a.pilot IS NOT NULL";
+        if(!empty($f['measured']))$where.=" AND a.followers IS NOT NULL";
+        $where.=match($f['kind']??''){'org'=>" AND a.kind='o'",'people'=>" AND COALESCE(a.kind,'c')<>'o'",default=>''};
+        $days=(int)($f['days']??0);
+        if(in_array($days,[1,7,30,90],true))$where.=" AND p.published>=CURDATE()-INTERVAL $days DAY";
+    }
+    $q=$saved?'':ltrim(trim((string)($r['query']??'')),'@');
+    $codes=[];
+    foreach(array_slice($r['saved']??[],0,5000) as $id){
+        if(preg_match('/^ig:([A-Za-z0-9_-]{5,32})$/D',$id,$m))$codes[]=$m[1];
+    }
+    if($saved&&!$codes)return ['rows'=>[]];
+    if($q!==''||$codes)$join.=' JOIN vf_content x ON x.post=p.id';
+    if($codes){
+        $where.=" AND BINARY SUBSTRING_INDEX(TRIM(TRAILING '/' FROM SUBSTRING_INDEX(x.permalink,'?',1)),'/',-1) ".($saved?'':'NOT ')."IN (".implode(',',array_fill(0,count($codes),'?')).")";
+        array_push($args,...$codes);
+    }
+    if($q!==''){
+        $join.=' JOIN vf_niche n ON n.id=a.niche';
+        foreach(array_slice(preg_split('/\s+/u',$q,-1,PREG_SPLIT_NO_EMPTY),0,12) as $word){
+            $where.=" AND LOCATE(?,CONCAT_WS(' ',CONVERT(a.handle USING utf8mb4),a.name,n.label,a.subtopic,a.country,a.lang,x.caption,x.permalink))>0";
+            $args[]=$word;
+        }
+    }
+    $sql=$join.' WHERE '.$where;
+    $count=(int)vfQuery($db,'SELECT COUNT(*)'.$sql,$args)->fetchColumn();
+    $page=max(0,min((int)($r['page']??0),intdiv(max(0,$count-1),24)));
+    $offset=24*$page;
+    $window=$saved?'LIMIT 250':"LIMIT 24 OFFSET $offset";
+    $rows=vfQuery($db,"SELECT a.handle,p.format,UNIX_TIMESTAMP(p.published) posted,DATE(p.published) published,p.likes,p.views,p.comments,p.score,
+        LEFT(c.caption,500) caption,c.permalink url,c.thumbnail
+        FROM (SELECT p.id $sql ORDER BY p.$order DESC,p.id DESC $window) hits
+        JOIN vf_post p ON p.id=hits.id JOIN vf_account a ON a.id=p.account JOIN vf_content c ON c.post=p.id
+        ORDER BY p.$order DESC,p.id DESC",$args)->fetchAll();
+    return ['rows'=>$rows,'count'=>$count,'page'=>$page];
+}
 if(isset($_GET['posts'])){
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
     if(!getenv('VF_DIRECTORY'))exit('[]');
     try{
+        if(isset($_GET['browse'])){
+            if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);exit;}
+            if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
+            $params=json_decode(file_get_contents('php://input',false,null,0,300001),true,8,JSON_THROW_ON_ERROR);
+            echo json_encode(vfBrowse(vfDb(),$params),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+            exit;
+        }
         $rows=vfDb()->query("SELECT a.handle,p.format,UNIX_TIMESTAMP(p.published) posted,DATE(p.published) published,p.likes,p.views,p.comments,p.score,
             LEFT(c.caption,500) caption,c.permalink url,c.thumbnail
             FROM vf_post p JOIN vf_account a ON a.id=p.account JOIN vf_content c ON c.post=p.id

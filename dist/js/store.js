@@ -12,7 +12,8 @@ export function loadWorkspace(byId,full){
         if(!linkIds.has(post.id)){linkIds.add(post.id);links.push(post)}
       }catch{}
     }
-    const exists=id=>byId.has(id)||linkIds.has(id);
+    // Discovered posts outside the current page are restored from the server.
+    const exists=id=>byId.has(id)||linkIds.has(id)||/^ig:[A-Za-z0-9_-]{5,32}$/.test(id);
     const saved=[...new Set(raw.saved.filter(exists))];
     const folders=raw.folders.filter(f=>typeof f.name==='string'&&/^f\d+$/.test(f.key)&&Array.isArray(f.ids))
       .map(f=>({key:f.key,name:f.name.slice(0,35),ids:[...new Set(f.ids.filter(n=>saved.includes(n)))]}));

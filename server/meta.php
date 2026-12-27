@@ -209,7 +209,7 @@ function vfMetaPage(string $csrf,string $nonce):void{
     $form.'<label>ID Instagram professionale<input required name="id" inputmode="numeric" pattern="[0-9]{4,40}"></label>
     <label>Access token<input type="password" required name="access" autocomplete="new-password" maxlength="4096"></label>
     <button name="meta_op" value="manual">Verifica e salva token</button></form></details>
-    <p>Il salvataggio sostituisce la connessione precedente e mette in pausa il worker.</p></article>
+    <p>Il salvataggio sostituisce la connessione precedente e mette in pausa il monitoraggio periodico.</p></article>
     <article><small>02  /  CONNESSIONE · '.VF_GRAPH.'</small>';
     if($cfg){
         if(($_SESSION['last_test']['id']??null)===$cfg['id'] && $_SESSION['last_test']['checked']>$cfg['checked']){
@@ -223,7 +223,7 @@ function vfMetaPage(string $csrf,string $nonce):void{
         <button class="on" name="meta_op" value="test">Verifica e mostra post</button></form>
         <details><summary>Scollega Instagram</summary>'.$form.'<label><input type="checkbox" required> Elimina le credenziali locali e sospendi la raccolta</label>
         <button name="meta_op" value="disconnect">Conferma disconnessione</button></form></details>';
-    }else echo '<h2>Da collegare</h2><p>Completa l’autorizzazione oppure usa il token di prova. Poi verifica qui i dati restituiti per un altro profilo.</p><b>Raccolta manuale</b><p>Il collegamento non avvia il worker. Per la raccolta periodica serve un processo pianificato sul server.</p>';
+    }else echo '<h2>Da collegare</h2><p>Completa l’autorizzazione oppure usa il token di prova. Poi verifica qui i dati restituiti per un altro profilo.</p><b>Storico dei post</b><p>Una <a href="?admin&tab=backfill">raccolta in attesa</a> parte automaticamente dopo il collegamento entro il termine indicato. Il monitoraggio periodico resta separato.</p>';
     echo '</article></section>';
     if($data=$_SESSION['preview']??null){
         unset($_SESSION['preview']);

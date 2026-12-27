@@ -15,7 +15,7 @@ function check(name,label,on){
 }
 export const subs=(index,f)=>({'':'Sottonicchia',...pairs([...index.topics.keys()].filter(x=>!f.niche||index.topics.get(x).has(f.niche)).sort((a,b)=>a.localeCompare(b,'it')))});
 export function filterBar(index,f,folded,feed,discover=false){
-  const formats=discover?[['reel','reel','Reel'],['carousel','layers','Caroselli']]:feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
+  const formats=discover?[['reel','reel','Reel e video'],['carousel','layers','Caroselli']]:feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
   const value=feed?f.type:f.country;
   const countries={'':'Tutti i paesi',...pairs(index.regions,nation)};
   return `<form id="filters" class="filters${folded?' folded':''}${feed?' feed-filter':''}">

@@ -14,22 +14,29 @@ let page,current=[],folder='all',filters={...defaultFilters},draft={...filters},
 let focusPost=null,noticeTimer,opener,popupButton,lastFocus,pageNo=0;
 let index,data,full,denied,links,linkMap;
 const discoveries=new Map();
-let feedUnavailable=false;
+let feedUnavailable=false, resultTotal=0, requestId=0, inFlight;
 const findPost=id=>index.byId.get(id)??discoveries.get(id)??linkMap.get(id);
-async function loadDiscovery(){
-  if(!location.protocol.startsWith('http'))return;
-  try{
-    const res=await fetch('?posts');
-    if(!res.ok)throw Error();
-    for(const row of await res.json()){
-      try{
-        const record=linkRecord(row,index.byId);
-        const src=/^https:\/\/[a-z0-9.-]+\.(cdninstagram\.com|fbcdn\.net)\//i.test(row.thumbnail)?row.thumbnail:'';
-        const post=combineLink(record,index.byId.get(record.handle));
-        discoveries.set(post.id,{...post,posted:Number(row.posted),format:row.format,type:row.format==='reel'?'reel':row.format,score:row.score==null?null:Number(row.score),thumbnail:src,discovered:true});
-      }catch{}
-    }
-  }catch{feedUnavailable=true}
+async function loadDiscovery(params,signal){
+  const res=await fetch('?posts&browse=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(params),signal});
+  if(!res.ok)throw Error();
+  const result=await res.json(),items=[];
+  for(const row of result.rows){
+    try{
+      const record=linkRecord(row,index.byId);
+      const src=/^https:\/\/[a-z0-9.-]+\.(cdninstagram\.com|fbcdn\.net)\//i.test(row.thumbnail)?row.thumbnail:'';
+      const post=combineLink(record,index.byId.get(record.handle));
+      const item={...post,posted:Number(row.posted),format:row.format,score:row.score==null?null:Number(row.score),thumbnail:src,discovered:true};
+      discoveries.set(post.id,item);items.push(item);
+    }catch{}
+  }
+  return {...result,items};
+}
+async function restoreDiscovery(){
+  const ids=[...new Set([...data.saved,...Object.keys(data.notes)])].filter(id=>id.startsWith('ig:')&&!linkMap.has(id));
+  for(let i=0;i<ids.length;i+=250){
+    try{await loadDiscovery({restore:true,saved:ids.slice(i,i+250)})}
+    catch{notify('Alcuni post salvati non sono disponibili. Ricarica per riprovare.');break}
+  }
 }
 
 function refreshLinks(){
@@ -63,7 +70,7 @@ function shell() {
   $('#workspace-mode').textContent=full?'Catalogo riservato':'In questo browser';
   $('#saved-count').textContent=data.saved.length;
   $('#saved-count').hidden=!data.saved.length;
-  $('#subtitle').textContent=page==='esplora'?fmt([...discoveries.values()].filter(p=>['reel','carousel'].includes(p.format)).length)+' post · '+index.niches.length+' nicchie':page==='account'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
+  $('#subtitle').textContent=page==='esplora'?'Reel, video e caroselli · '+index.niches.length+' nicchie':page==='account'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
     page==='feed'?'Reel e post aggiunti su questo dispositivo':page==='collezione'?'Profili e contenuti salvati':'';
   query.placeholder=(page==='feed'||page==='esplora')?'Cerca account o descrizione':'Cerca @account, nome o nicchia';
   query.setAttribute('aria-label',query.placeholder);
@@ -86,7 +93,9 @@ function shell() {
 function renderBar(){
   $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed'||page==='esplora',page==='esplora');
 }
-function results(){
+async function results(){
+  const ticket=++requestId;
+  inFlight?.abort();
   const host=$('#results'),active=$('#active'),end=$('#end');
   if(page==='impostazioni'){
     active.hidden=true;
@@ -95,19 +104,35 @@ function results(){
   }
   const collection=page==='collezione',discover=page==='esplora',feed=page==='feed'||discover;
   const members=collection?(activeFolder()?.ids??data.saved):null;
-  const pool=collection?members.map(findPost).filter(Boolean):discover?[...discoveries.values()].filter(p=>p.format===filters.type):feed?links:index.items;
-  current=filterItems(pool,filters,query.value,data.saved,members);
+  if(discover){
+    const controller=inFlight=new AbortController();
+    host.textContent='Caricamento…';end.innerHTML='';active.hidden=true;
+    if(query.value.trim())await new Promise(resolve=>setTimeout(resolve,220));
+    if(ticket!==requestId)return;
+    try{
+      const remote=await loadDiscovery({filters,page:pageNo,query:query.value,saved:filters.hide?data.saved.filter(id=>id.startsWith('ig:')):[]},controller.signal);
+      if(ticket!==requestId)return;
+      current=remote.items;resultTotal=remote.count;pageNo=remote.page;feedUnavailable=false;
+    }catch{
+      if(ticket!==requestId)return;
+      current=[];resultTotal=0;feedUnavailable=true;
+    }
+  }else{
+    const pool=collection?members.map(findPost).filter(Boolean):feed?links:index.items;
+    current=filterItems(pool,filters,query.value,data.saved,members);
+    resultTotal=current.length;
+  }
   const searching=!!query.value.trim(),changed=!collection&&custom(filters,discover?{...feedDefaults,type:applied.esplora.type,sort:'recent'}:feed?feedDefaults:defaultFilters);
   const f=filters;
   const summary=collection?[]:[f.niche,f.sub,nation(f.country),langName(f.language),
-    f.type==='reel'?'Reel':f.type==='post'?'Post':f.type==='carousel'?'Caroselli':f.type==='image'?'Immagini':'',f.days!=='0'?periods[f.days]:'',
+    f.type==='reel'?(discover?'Reel e video':'Reel'):f.type==='post'?'Post':f.type==='carousel'?'Caroselli':f.type==='image'?'Immagini':'',f.days!=='0'?periods[f.days]:'',
     f.kind==='org'?'Organizzazioni':f.kind==='people'?'Persone e creator':'',
     f.minFollowers!==''?'≥ '+fmt(f.minFollowers)+' follower':f.measured?'Follower rilevati':'',
     f.minViews!==''?'≥ '+fmt(f.minViews)+' visualizzazioni':'',
     f.minLikes!==''?'≥ '+fmt(f.minLikes)+' Mi piace':'',f.hide?'Salvati nascosti':'',
     folded&&changed?(feed?postSort:sortNames)[f.sort]:''].filter(Boolean);
-  const count=fmt(current.length)+(current.length===1?' risultato':' risultati');
-  const pages=Math.ceil(current.length/pageSize);
+  const count=fmt(resultTotal)+(resultTotal===1?' risultato':' risultati');
+  const pages=Math.ceil(resultTotal/pageSize);
   pageNo=Math.min(pageNo,Math.max(0,pages-1));
   active.hidden=false;
   active.innerHTML=`<div class="summary"><strong>${count}</strong>${summary.length?' · '+esc(summary.join(' · ')):''}</div>
@@ -116,7 +141,7 @@ function results(){
     ${page==='account'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 50</button>`:''}
     ${page==='esplora'?action('sources','Fonti e date','help','','credit-link'):''}`;
   host.className='posts '+data.layout;
-  host.innerHTML=current.length?current.slice(pageNo*pageSize,(pageNo+1)*pageSize).map(p=>card(p,data)).join(''):discover&&!discoveries.size?'<div class="empty"><h2>'+(feedUnavailable?'Feed non disponibile':'Ancora nessun post')+'</h2><p>'+(feedUnavailable?'Ricarica per riprovare.':'I post appariranno dopo la prima raccolta.')+'</p><a class="primary" href="#account">Esplora gli account</a></div>':empty(searching,page,folder!=='all',links.length);
+  host.innerHTML=current.length?(discover?current:current.slice(pageNo*pageSize,(pageNo+1)*pageSize)).map(p=>card(p,data)).join(''):discover&&(feedUnavailable||(!searching&&!changed&&!discoveries.size))?'<div class="empty"><h2>'+(feedUnavailable?'Feed non disponibile':'Ancora nessun post')+'</h2><p>'+(feedUnavailable?'Ricarica per riprovare.':'Prova un altro formato o torna dopo la prossima raccolta.')+'</p><a class="primary" href="#account">Esplora gli account</a></div>':empty(searching,page,folder!=='all',links.length);
   end.innerHTML=pages>1?`<form id="page-form">
     <button type="button" class="icon-btn secondary" data-action="page-prev" aria-label="Pagina precedente" ${pageNo?'':'disabled'}>${icon('prev')}</button>
     <label>Pagina <input type="number" name="page" min="1" max="${pages}" inputmode="numeric" value="${pageNo+1}" required> di ${fmt(pages)}</label>
@@ -292,9 +317,9 @@ function setFormat(value) {
   else draft.country=value;
   applyFilters();
 }
-function selectPage(n){
+async function selectPage(n){
   pageNo=n;
-  results();
+  await results();
   $('#active').scrollIntoView({block:'start'});
   $('#results .profile, #results .preview')?.focus({preventScroll:true});
 }
@@ -366,7 +391,7 @@ document.addEventListener('submit',e=>{
   const values=Object.fromEntries(fields);
   if(form.id==='filters'){readDraft();applyFilters();return}
   if(form.id==='page-form'){
-    selectPage(Math.max(0,Math.min(Math.ceil(current.length/pageSize)-1,+values.page-1)));return;
+    selectPage(Math.max(0,Math.min(Math.ceil(resultTotal/pageSize)-1,+values.page-1)));return;
   }
   if(form.id==='link-form'){
     const msg=$('#link-error');
@@ -454,9 +479,9 @@ async function boot(){
   const catalog=await fetchCatalog();
   full=catalog.full;denied=catalog.denied;
   index=prepareCatalog(catalog.items,catalog.taxonomy);
-  await loadDiscovery();
-  data=loadWorkspace(new Map([...index.byId,...discoveries]),full);
+  data=loadWorkspace(index.byId,full);
   refreshLinks();
+  await restoreDiscovery();
   if(location.hash==='#main')history.replaceState(null,'',location.pathname+location.search);
   route();
   if(denied)show('Accesso al catalogo','<p>Il catalogo pubblico è disponibile. Riapri il link riservato originale in un browser aggiornato per accedere alla selezione completa.</p>');
