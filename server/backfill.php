@@ -75,6 +75,7 @@ function vfBatchAdvance(array &$s,?string $next,?string $error=null):void{
         else $s['complete']++;
     }
     $s['tries']=0;
+    unset($s['cooldownRetry']);
     if(!$s['todo']){$s['status']='done';$s['note']='Raccolta terminata. Controlla eventuali esclusioni.';}
 }
 function vfBatchMedia(array $data):array{
@@ -86,6 +87,31 @@ function vfBatchMedia(array $data):array{
         $out[]=$m;
     }
     return $out;
+}
+// Scale the page down near the usage threshold. The existing graph lock and
+// cooldown remain authoritative, even for retries and profile errors.
+function vfBatchSize(int $tries,array $budget):int{
+    $peak=($budget['stamp']&&strtotime($budget['stamp'].' UTC')>time()-3600)?vfTestPeak($budget['usage']):0;
+    $level=max($tries,$peak>=50?2:($peak>=45?1:0));
+    return [200,100,50][$level]??50;
+}
+function vfBatchFailure(array &$s,int $code):void{
+    if(in_array($code,[10,190,200],true)){vfBatchPause($s,vfMetaMessage(new RuntimeException('Meta '.$code,$code)));return;}
+    if(in_array($code,[100,110],true)){
+        vfBatchAdvance($s,null,$code===110?'Meta 110 · profilo non disponibile':'Meta 100 · profilo o campi non disponibili');
+        return;
+    }
+    // A server or network fault might affect all profiles. Preserve the cursor
+    // and give the service time to recover before deciding what to do next.
+    if(++$s['tries']<=2){$s['after']=time()+60*$s['tries'];$s['note']='Nuovo tentativo con pagina ridotta.';return;}
+    $s['tries']=0;
+    if(in_array($code,[0,1,2],true)&&empty($s['cooldownRetry'])){
+        $s['cooldownRetry']=true;
+        $s['after']=time()+3600;
+        $s['note']='Attesa di un’ora per errore temporaneo Meta.';
+        return;
+    }
+    vfBatchPause($s,'Errore Meta '.$code.' dopo tre tentativi.');
 }
 function vfBatchStep(PDO $db,array &$s):void{
     $cfg=vfVault();
@@ -102,13 +128,13 @@ function vfBatchStep(PDO $db,array &$s):void{
     if($b['wait']||$b['hour']>=VF_BATCH_POLICY['cap']||($b['stamp']&&strtotime($b['stamp'].' UTC')>time()-3600&&vfTestPeak($b['usage'])>=VF_BATCH_POLICY['threshold'])){
         $s['note']='Attesa automatica per il limite API.';return;
     }
-    if(time()<$s['after'])return;
+    if(time()<$s['after']){$s['note']='Attesa fino alle '.gmdate('H:i:s',$s['after']).' UTC.';return;}
     [$id,$handle,$cursor]=$s['todo'][0];
     $sql="SELECT * FROM vf_account WHERE id=? AND handle=? AND ".VF_BATCH_TARGET;
     if(!vfQuery($db,$sql,[$id,$handle])->fetch()){vfBatchAdvance($s,null,'Profilo modificato o inattivo');return;}
     $s['after']=time()+6;
-    $limit=[200,100,50][$s['tries']]??50;
-    $s['note']='Ultimo tentativo · @'.$handle;
+    $limit=vfBatchSize($s['tries'],$b);
+    $s['note']='Ultimo tentativo · @'.$handle.' · fino a '.$limit.' post';
     try{
         $fields=vfBatchFields($handle,$cursor,$limit);
         $GLOBALS['vfTestPolicy']=VF_BATCH_POLICY;
@@ -120,10 +146,7 @@ function vfBatchStep(PDO $db,array &$s):void{
             if($e instanceof PDOException)throw $e;
             $code=(int)$e->getCode();
             if(vfBudget($db)['wait']){$s['note']='Attesa automatica per il limite API.';return;}
-            if(in_array($code,[10,190,200],true)){vfBatchPause($s,vfMetaMessage($e));return;}
-            if($code===100){vfBatchAdvance($s,null,'Meta 100 · profilo o campi non disponibili');return;}
-            if(++$s['tries']<=2){$s['after']=time()+60*$s['tries'];$s['note']='Nuovo tentativo con pagina ridotta.';return;}
-            vfBatchPause($s,'Errore Meta '.$code.' dopo tre tentativi.');$s['tries']=0;return;
+            vfBatchFailure($s,$code);return;
         }finally{unset($GLOBALS['vfTestPolicy']);}
         $d=$result['business_discovery']??[];
         if(empty($d['id'])||strtolower($d['username']??'')!==$handle){
@@ -173,10 +196,24 @@ function vfBatchPage(PDO $db,string $csrf):void{
     $s=vfVault(null,'backfill');
     $cfg=vfVault();$linked=!empty($cfg['token'])&&!empty($cfg['id']);
     $targets=$db->query("SELECT niche,COUNT(*) n FROM vf_account WHERE ".VF_BATCH_TARGET." GROUP BY niche ORDER BY niche")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $coverage=$db->query("SELECT a.niche,COUNT(DISTINCT a.id) profiles,
+        SUM(p.format IN ('reel','video')) videos,
+        SUM(p.format IN ('reel','video') AND p.views IS NULL) missing_views,
+        SUM(p.format IN ('reel','video') AND p.views>=1000000) million,
+        SUM(p.format='carousel') carousels
+        FROM vf_account a JOIN vf_post p ON p.account=a.id
+        WHERE a.niche IN (9,10,11) AND a.state='active' AND a.is_public=1 AND p.visible=1
+        GROUP BY a.niche")->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     echo '<h2>Raccolta dello storico</h2><section>';
-    foreach($targets as $id=>$count)echo '<article>'.vfHtml(VF_NICHES[$id]).'<strong>'.(int)$count.'</strong>profili pubblici attivi</article>';
-    echo '</section><p>Prima gli ultimi 200 contenuti di ogni profilo, poi le pagine precedenti a rotazione. Salviamo dati, link e metriche di reel, video e caroselli. Nessun file multimediale scaricato. La coda dei monitorati resta invariata.</p>
-    <p>Massimo 35 richieste/ora, con pausa al 55% di utilizzo. Puoi chiudere la pagina. Verifica dopo 30 giorni.</p>';
+    foreach($targets as $id=>$count){
+        $c=$coverage[$id]??[];
+        echo '<article>'.vfHtml(VF_NICHES[$id]).'<strong>'.(int)($c['profiles']??0).' / '.(int)$count.'</strong>profili con post visibili
+            <p>'.(int)($c['videos']??0).' reel e video · '.(int)($c['carousels']??0).' caroselli</p>
+            <b>'.(int)($c['million']??0).' video con almeno 1 milione di visualizzazioni</b><br>
+            <small>'.(int)($c['missing_views']??0).' video senza conteggio visualizzazioni</small></article>';
+    }
+    echo '</section><p>Prima fino a 200 contenuti recenti di ogni profilo, poi le pagine precedenti a rotazione. Salviamo dati, link e metriche di reel, video e caroselli. Nessun file multimediale scaricato. La coda dei monitorati resta invariata.</p>
+    <p>Massimo 35 richieste/ora. Pagine ridotte al 45% e al 50% di utilizzo Meta, pausa automatica al 55%. Puoi chiudere la pagina. Verifica dopo 30 giorni.</p>';
     if(!$linked)echo '<p><a href="?admin&tab=meta"><b>Collega Instagram ↗</b></a> · Una raccolta in attesa parte automaticamente se colleghi Instagram entro 48 ore dall’avvio.</p>';
     echo '<form method="post"><input type="hidden" name="csrf" value="'.vfHtml($csrf).'">';
     if(!$s)echo '<button class="on" name="do" value="start">Avvia raccolta · '.array_sum($targets).' profili</button>';
@@ -195,6 +232,11 @@ function vfBatchPage(PDO $db,string $csrf):void{
         foreach(['Primo passaggio'=>$s['checked'].' / '.$s['total'],'Storici completati'=>$s['complete'],'Profili in coda'=>count($s['todo']),'Pagine elaborate'=>$s['pages'],'Post esaminati'=>$s['read'],'Nuovi post'=>$s['added'],'Esclusi o incompleti'=>count($s['errors'])] as $label=>$n)
             echo '<article><small>'.$label.'</small><strong>'.$n.'</strong></article>';
         echo '</section><p>Ultimo segnale dal processo · '.($s['beat']?gmdate('d/m/Y H:i:s',$s['beat']).' UTC':'—').'</p>';
+        if($s['status']==='active'){
+            $budget=vfBudget($db);
+            echo '<p>Richieste nell’ultima ora · '.$budget['hour'].' / '.VF_BATCH_POLICY['cap'].' per la raccolta, incluse le altre chiamate API.</p>';
+            if($budget['wait'])echo '<p>Protezione API · prossima verifica dopo le '.gmdate('H:i:s',time()+$budget['wait']).' UTC.</p>';
+        }
         if(!$linked && $s['status']==='active')echo '<p>Attesa fino al '.gmdate('d/m/Y H:i',$s['expires']).' UTC.</p>';
         if($s['errors']){
             echo '<details><summary>Profili da verificare</summary>';

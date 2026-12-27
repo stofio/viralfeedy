@@ -23,4 +23,16 @@ check(str_contains(vfBatchFields('good.handle','abc=',200),'media.limit(200).aft
 try{vfBatchFields('sample','x){token',200);throw new RuntimeException('Invalid cursor accepted');}catch(UnexpectedValueException $e){}
 $media=vfBatchMedia(['media'=>['data'=>[['media_type'=>'IMAGE'],['id'=>'1234','media_type'=>'VIDEO','timestamp'=>'2026-01-01','permalink'=>'https://www.instagram.com/reel/sample/']]]]);
 check(count($media)===1 && vfTestFormat($media[0])==='reel','Filter media');
+$q=vfBatchPlan([['id'=>1,'niche'=>9,'handle'=>'one'],['id'=>2,'niche'=>10,'handle'=>'two']]);
+$q['status']='active';
+vfBatchFailure($q,110);
+check($q['status']==='active' && $q['todo'][0][0]===2 && $q['checked']===1 && isset($q['errors']['one']),'Unavailable account cannot stall the batch');
+vfBatchFailure($q,2);vfBatchFailure($q,2);vfBatchFailure($q,2);
+check($q['after']>=time()+3598 && $q['todo'][0][0]===2,'Transient retry preserves the queue');
+$budget=['stamp'=>gmdate('Y-m-d H:i:s'),'usage'=>['total_time'=>44]];
+check(vfBatchSize(0,$budget)===200 && vfBatchSize(2,$budget)===50,'Batch size and retry');
+$budget['usage']['total_time']=45;
+check(vfBatchSize(0,$budget)===100,'Reduce near threshold');
+$budget['usage']['total_time']=50;
+check(vfBatchSize(0,$budget)===50,'Reduce again before cooldown');
 echo "Testing bounds and format fixtures passed\n";
