@@ -9,13 +9,17 @@ const VF_NICHES=[
 ];
 const VF_SUBTOPICS=[
     9=>['Segni zodiacali','Oroscopo','Tema natale e ascendente','Compatibilità tra segni',
-        'Transiti e retrogradi','Fasi lunari','Meme zodiacali'],
+        'Transiti e retrogradi','Fasi lunari','Meme zodiacali',
+        'Astrologia vedica','Astrocartografia','Astrologia evolutiva'],
     10=>['Letture dei tarocchi','Tarocchi in amore','Significato degli arcani','Scegli una carta',
-        'Carte oracolo e angeliche','Cartomanzia e sibille','Rune e pendolo','Chiromanzia'],
+        'Carte oracolo e angeliche','Cartomanzia e sibille','Rune e pendolo','Chiromanzia',
+        'Medianità e messaggi spiritici','Intuizione e chiaroveggenza','Mazzi e arte dei tarocchi'],
     11=>['Numerologia e numeri angelici','Manifestazione e legge di attrazione','Risveglio spirituale',
         'Meditazione e mantra','Chakra e aura','Reiki ed energia','Cristalli e pietre',
         'Rituali e magia','Interpretazione dei sogni','Anime gemelle e fiamme gemelle',
-        'Karma e vite passate','Sincronicità e segnali','Angeli e guide spirituali'],
+        'Karma e vite passate','Sincronicità e segnali','Angeli e guide spirituali',
+        'Human Design','Bagni sonori e frequenze','Sciamanesimo e tradizioni ancestrali',
+        'Energia femminile e archetipi','Feng Shui','Lavoro sull’ombra','Canalizzazione e registri akashici'],
     12=>['Prezzi e andamento del mercato',
          'Compravendita e trattative',
          'Fiere e scambi dal vivo',
@@ -186,23 +190,26 @@ function vfLoadProfiles(PDO $db):array {
     $fp=fopen($file['tmp_name'],'rb');
     $header=fgetcsv($fp,0,',','"','')?:[];
     if(isset($header[0]))$header[0]=preg_replace('/^\xEF\xBB\xBF/','',$header[0]);
-    if($header!==['handle','name','niche','subtopic','lang','source'])
+    $columns=['handle','name','niche','subtopic','lang','source'];
+    if($header!==$columns && $header!==[...$columns,'country'])
         throw new DomainException('Intestazione CSV non valida.');
     $unique=[];$total=0;
     while(($row=fgetcsv($fp,0,',','"',''))!==false){
         if($row===[null])continue;
         $line=++$total+1;
         if($total>5000)throw new DomainException('Massimo 5.000 righe per file.');
-        if(count($row)!==6)throw new DomainException("Numero di campi errato alla riga $line.");
-        [$handle,$name,$label,$sub,$lang,$source]=array_map('trim',$row);
+        if(count($row)!==count($header))throw new DomainException("Numero di campi errato alla riga $line.");
+        [$handle,$name,$label,$sub,$lang,$source,$country]=array_pad(array_map('trim',$row),7,'');
+        $country=strtoupper($country);
         $handle=strtolower(ltrim($handle,'@'));
         if(!preg_match('/^(?!\.)(?!.*\.\.)(?!.*\.$)[a-z0-9_.]{1,30}$/D',$handle)
             || !isset($niches[$label]) || !in_array($lang,['en','it','es','pt','fr','de'],true)
+            || ($country!=='' && !preg_match('/^[A-Z]{2}$/D',$country))
             || $sub==='' || strlen($name)>180 || strlen($sub)>110
             || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,38}$/D',$source)
             || preg_match('/[\x00-\x1F\x7F<>]/u',$name.$sub)!==0)
             throw new DomainException("Dati non validi alla riga $line.");
-        $unique[$handle]??=[$handle,$name,(int)$niches[$label],$sub,$lang,$source];
+        $unique[$handle]??=[$handle,$name,(int)$niches[$label],$sub,$lang,$source,$country?:null];
     }
     fclose($fp);
     if(!$total)throw new DomainException('Il file è vuoto.');
@@ -223,13 +230,14 @@ function vfCommitProfiles(PDO $db,array $batch):void {
         $counts=[];$total=0;
         foreach(array_chunk($batch['rows'],125) as $rows){
             $params=[];$slots=[];
-            foreach($rows as [$handle,$name,$niche,$sub,$lang,$source]){
+            foreach($rows as $row){
+                [$handle,$name,$niche,$sub,$lang,$source]=$row;
                 if(!isset(VF_NICHES[$niche]))throw new DomainException('Nicchia non valida');
-                $slots[]="(?,?,?,?,?,'c',1,?,'active',?)";
-                array_push($params,$handle,$name,$sub,$sub,$lang,$niche,$source.' · '.strtoupper($lang).' indicativo · '.$batch['id']);
+                $slots[]="(?,?,?,?,?,?,'c',1,?,'active',?)";
+                array_push($params,$handle,$name,$sub,$sub,$lang,$row[6]??null,$niche,$source.' · '.strtoupper($lang).' indicativo · '.$batch['id']);
                 $counts[$niche]=($counts[$niche]??0)+1;
             }
-            $sql="INSERT INTO vf_account(handle,name,source_topic,subtopic,lang,kind,is_public,niche,state,reason) VALUES ";
+            $sql="INSERT INTO vf_account(handle,name,source_topic,subtopic,lang,country,kind,is_public,niche,state,reason) VALUES ";
             $total+=vfQuery($db,$sql.implode(',',$slots),$params)->rowCount();
         }
         if($total!==count($batch['rows']))throw new RuntimeException();
@@ -254,7 +262,7 @@ function vfImportProfilesPage(PDO $db,array $niches,string $csrf):void {
     echo '<form method="post" enctype="multipart/form-data">'.$hidden.'
       <input name="profiles" type="file" accept=".csv,text/csv" aria-label="File CSV" required>
       <button name="do" value="previewProfiles">Controlla CSV</button></form>
-      <p><small>CSV UTF-8 · massimo 5.000 righe · 900 KB · intestazione <code>handle,name,niche,subtopic,lang,source</code></small></p>';
+      <p><small>CSV UTF-8 · massimo 5.000 righe · 900 KB · intestazione <code>handle,name,niche,subtopic,lang,source</code> · colonna finale facoltativa <code>country</code> (due lettere, es. US)</small></p>';
     echo '<details><summary>Nicchie e sottonicchie per il CSV</summary>';
     foreach(vfTaxonomy() as $label=>$topics)
         echo '<p><b>'.vfHtml($label).'</b><br>'.vfHtml($topics?implode(' · ',$topics):'Sottonicchia libera').'</p>';
