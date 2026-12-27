@@ -54,11 +54,15 @@ function vfGraph(string $path,array $query,string $bearer=''):array{
         }
     }finally{$db->query("SELECT RELEASE_LOCK('vf_meta_call')");}
 }
-function vfScores(PDO $db,int $id):void{
+function vfScores(PDO $db,int $id,?int $history=null):void{
     foreach(['image','carousel','reel','video'] as $format){
         $metric=$format==='reel'?'views':'likes';
-        $rows=vfQuery($db,"SELECT id,$metric val FROM vf_post WHERE account=? AND format=? ORDER BY published DESC,id DESC LIMIT 37",[$id,$format])->fetchAll();
-        foreach(array_slice($rows,0,25) as $i=>$p){
+        // Older pages can provide a baseline for the previous page's last 12 posts.
+        $limit=$history===null?' LIMIT 37':'';
+        $rows=vfQuery($db,"SELECT id,$metric val,score FROM vf_post WHERE account=? AND format=? ORDER BY published DESC,id DESC".$limit,[$id,$format])->fetchAll();
+        foreach($rows as $i=>$p){
+            if($history===null && $i>=25)break;
+            if($history!==null && $p['score']!==null)continue;
             $values=array_values(array_filter(array_column(array_slice($rows,$i+1,12),'val'),fn($v)=>$v!==null));
             sort($values,SORT_NUMERIC);
             $n=count($values);$median=$n>=5?($values[intdiv($n-1,2)]+$values[intdiv($n,2)])/2:0;

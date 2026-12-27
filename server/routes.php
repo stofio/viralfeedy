@@ -1,4 +1,9 @@
 <?php
+if(PHP_SAPI==='cli' && ($argv[1]??'')==='collect-history'){
+    ini_set('display_errors','0');
+    vfBatchLoop();
+    exit;
+}
 header('Cache-Control: private, no-store');
 header('Vary: Cookie');
 header('X-Robots-Tag: noindex, nofollow, noarchive');

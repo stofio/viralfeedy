@@ -303,7 +303,8 @@ function vfAdmin(PDO $db):void {
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!hash_equals($token,(string)($_POST['csrf']??''))){http_response_code(403);exit;}
         try{
-            if(($_GET['tab']??'')==='import'){
+            if(($_GET['tab']??'')==='backfill')vfBatchAction($db,(string)($_POST['do']??''));
+            elseif(($_GET['tab']??'')==='import'){
                 switch($_POST['do']??''){
                     case 'previewProfiles':
                         unset($_SESSION['vf_import'],$_SESSION['vf_import_done']);
@@ -342,7 +343,7 @@ function vfAdmin(PDO $db):void {
     $tab=$_GET['tab']??'pilot';
     vfPanel($db,$nonce,$token,in_array($tab,['pilot','active','queue'],true));
     echo '<nav>';
-    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API','api_testing'=>'API Testing','import'=>'Importa'] as $k=>$label)
+    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API','api_testing'=>'API Testing','import'=>'Importa','backfill'=>'Raccolta'] as $k=>$label)
         echo '<a class="'.($tab===$k?'on':'').'" href="?admin&tab='.$k.'">'.$label.' '.($counts[$k]??'').'</a>';
     echo '</nav><main><b>'.vfHtml($message).'</b>';
     if($tab==='active'){
@@ -355,6 +356,7 @@ function vfAdmin(PDO $db):void {
             echo '<small>'.vfHtml($label).' · '.($totals[$id]??0).'</small> &nbsp; ';
     }
     if($tab==='import'){vfImportProfilesPage($db,$niches,$token);echo '</main></html>';return;}
+    if($tab==='backfill'){vfBatchPage($db,$token);return;}
     if($tab==='meta'){vfMetaPage($token,$nonce);return;}
     if($tab==='api_testing'){vfTestPage($db,$nonce,$token);return;}
     if($tab==='posts'){
@@ -439,7 +441,7 @@ function vfVault(?array $write=null,bool|string $slot=false):array {
     $root=getenv('VF_META_DIR') ?: '/var/lib/php/sessions/viralfeedy-meta';
     if(!is_dir($root) && !@mkdir($root,0700) && !is_dir($root))throw new RuntimeException();
     if(is_link($root)|| (fileperms($root)&0077) || !is_writable($root))throw new RuntimeException();
-    $file=$root.match($slot){true=>'/auth.v1','attempts'=>'/attempts.v1','apitest'=>'/apitest.v1',default=>'/connection.v1'};
+    $file=$root.match($slot){true=>'/auth.v1','attempts'=>'/attempts.v1','apitest'=>'/apitest.v1','backfill'=>'/backfill.v1',default=>'/connection.v1'};
     if($slot)$key=hash_hkdf('sha256',$key,32,basename($file));
     if($write!==null){
         $nonce=random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
@@ -729,11 +731,15 @@ function vfGraph(string $path,array $query,string $bearer=''):array{
         }
     }finally{$db->query("SELECT RELEASE_LOCK('vf_meta_call')");}
 }
-function vfScores(PDO $db,int $id):void{
+function vfScores(PDO $db,int $id,?int $history=null):void{
     foreach(['image','carousel','reel','video'] as $format){
         $metric=$format==='reel'?'views':'likes';
-        $rows=vfQuery($db,"SELECT id,$metric val FROM vf_post WHERE account=? AND format=? ORDER BY published DESC,id DESC LIMIT 37",[$id,$format])->fetchAll();
-        foreach(array_slice($rows,0,25) as $i=>$p){
+        // Older pages can provide a baseline for the previous page's last 12 posts.
+        $limit=$history===null?' LIMIT 37':'';
+        $rows=vfQuery($db,"SELECT id,$metric val,score FROM vf_post WHERE account=? AND format=? ORDER BY published DESC,id DESC".$limit,[$id,$format])->fetchAll();
+        foreach($rows as $i=>$p){
+            if($history===null && $i>=25)break;
+            if($history!==null && $p['score']!==null)continue;
             $values=array_values(array_filter(array_column(array_slice($rows,$i+1,12),'val'),fn($v)=>$v!==null));
             sort($values,SORT_NUMERIC);
             $n=count($values);$median=$n>=5?($values[intdiv($n-1,2)]+$values[intdiv($n,2)])/2:0;
@@ -884,6 +890,29 @@ JS;
 function vfFetch(string $handle):array{
     return vfDiscover(vfVault(),$handle);
 }
+// The caller holds the account row lock and controls the transaction.
+function vfSavePage(PDO $db,array $a,array $data,bool $history=false):array{
+    $id=(int)$a['id'];
+    if($a['ig_id']!==null && $a['ig_id']!==(string)$data['id'])throw new UnexpectedValueException();
+    vfQuery($db,'UPDATE vf_account SET ig_id=?,followers=?,measured=CURDATE(),avatar=? WHERE id=?',[$data['id'],$data['followers_count']??null,$data['profile_picture_url']??null,$id]);
+    $before=vfQuery($db,'SELECT COUNT(*) FROM vf_post WHERE account=?',[$id])->fetchColumn();
+    foreach($data['media']['data']??[] as $m){
+        $format=match($m['media_type']){'IMAGE'=>'image','CAROUSEL_ALBUM'=>'carousel','VIDEO'=>($m['media_product_type']??'')==='REELS'?'reel':'video'};
+        $metrics=[$m['like_count']??null,$m['view_count']??null,$m['comments_count']??null];
+        vfQuery($db,'INSERT INTO vf_post(media_id,account,niche,format,published,observed,likes,views,comments)
+            VALUES(?,?,?,?,?,NOW(),?,?,?) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id),observed=NOW(),likes=VALUES(likes),views=VALUES(views),comments=VALUES(comments),score=NULL',
+            [$m['id'],$id,$a['niche'],$format,gmdate('Y-m-d H:i:s',strtotime($m['timestamp'])),...$metrics]);
+        $post=$db->lastInsertId();
+        if((int)vfQuery($db,'SELECT account FROM vf_post WHERE id=?',[$post])->fetchColumn()!==(int)$id)throw new UnexpectedValueException();
+        vfQuery($db,'INSERT INTO vf_content(post,caption,permalink,thumbnail) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE caption=VALUES(caption),thumbnail=VALUES(thumbnail),permalink=VALUES(permalink)',
+            [$post,$m['caption']??null,$m['permalink'],$m['thumbnail_url']??($m['media_type']==='VIDEO'?null:($m['media_url']??null))]);
+        vfQuery($db,'INSERT INTO vf_metric VALUES(?,NOW(),?,?,?) ON DUPLICATE KEY UPDATE likes=VALUES(likes),views=VALUES(views),comments=VALUES(comments)',[$post,...$metrics]);
+    }
+    vfScores($db,$id,$history?(int)$before:null);
+    $total=(int)vfQuery($db,'SELECT COUNT(*) FROM vf_post WHERE account=?',[$id])->fetchColumn();
+    $read=count($data['media']['data']??[]);
+    return [$read,$total,$before];
+}
 function vfRun(PDO $db,callable $fetch,?int $selected=null):array{
     if(!$db->query("SELECT GET_LOCK('vf_worker',0)")->fetchColumn())throw new DomainException('Raccolta già in corso.');
     try{
@@ -909,24 +938,7 @@ function vfRun(PDO $db,callable $fetch,?int $selected=null):array{
             if(!vfQuery($db,'SELECT hours FROM vf_monitor WHERE account=? AND lease=? FOR UPDATE',[$id,$lease])->fetchColumn()){
                 $db->rollBack();return ['error'=>'Raccolta annullata'];
             }
-            if($a['ig_id']!==null && $a['ig_id']!==(string)$data['id'])throw new UnexpectedValueException();
-            vfQuery($db,'UPDATE vf_account SET ig_id=?,followers=?,measured=CURDATE(),avatar=? WHERE id=?',[$data['id'],$data['followers_count']??null,$data['profile_picture_url']??null,$id]);
-            $before=vfQuery($db,'SELECT COUNT(*) FROM vf_post WHERE account=?',[$id])->fetchColumn();
-            foreach($data['media']['data']??[] as $m){
-                $format=match($m['media_type']){'IMAGE'=>'image','CAROUSEL_ALBUM'=>'carousel','VIDEO'=>($m['media_product_type']??'')==='REELS'?'reel':'video'};
-                $metrics=[$m['like_count']??null,$m['view_count']??null,$m['comments_count']??null];
-                vfQuery($db,'INSERT INTO vf_post(media_id,account,niche,format,published,observed,likes,views,comments)
-                    VALUES(?,?,?,?,?,NOW(),?,?,?) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id),observed=NOW(),likes=VALUES(likes),views=VALUES(views),comments=VALUES(comments),score=NULL',
-                    [$m['id'],$id,$a['niche'],$format,gmdate('Y-m-d H:i:s',strtotime($m['timestamp'])),...$metrics]);
-                $post=$db->lastInsertId();
-                if((int)vfQuery($db,'SELECT account FROM vf_post WHERE id=?',[$post])->fetchColumn()!==(int)$id)throw new UnexpectedValueException();
-                vfQuery($db,'INSERT INTO vf_content(post,caption,permalink,thumbnail) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE caption=VALUES(caption),thumbnail=VALUES(thumbnail),permalink=VALUES(permalink)',
-                    [$post,$m['caption']??null,$m['permalink'],$m['thumbnail_url']??($m['media_type']==='VIDEO'?null:($m['media_url']??null))]);
-                vfQuery($db,'INSERT INTO vf_metric VALUES(?,NOW(),?,?,?) ON DUPLICATE KEY UPDATE likes=VALUES(likes),views=VALUES(views),comments=VALUES(comments)',[$post,...$metrics]);
-            }
-            vfScores($db,$id);
-            $total=(int)vfQuery($db,'SELECT COUNT(*) FROM vf_post WHERE account=?',[$id])->fetchColumn();
-            $read=count($data['media']['data']??[]);
+            [$read,$total,$before]=vfSavePage($db,$a,$data);
             vfQuery($db,'UPDATE vf_monitor SET last_ok=NOW(),attempts=0,error=NULL,lease=NULL,due=NOW()+INTERVAL IF(EXISTS(SELECT 1 FROM vf_follow WHERE account=?),LEAST(hours,24),hours) HOUR WHERE account=?',[$id,$id]);
             vfQuery($db,"INSERT INTO vf_event(action,account,detail) VALUES('Sync',?,?)",[$id,"$read letti · ".($total-$before)." nuovi"]);
             vfQuery($db,'UPDATE vf_control SET quota=?,paused=IF(? >=80,1,paused) WHERE id=1',[$quota,$quota??0]);
@@ -1270,6 +1282,218 @@ JS;
 }
 
 
+// One private, resumable import. It never enrolls an account in vf_monitor.
+const VF_BATCH_TARGET="niche IN (9,10,11) AND state='active' AND is_public=1";
+const VF_BATCH_POLICY=['cap'=>35,'threshold'=>55];
+
+function vfBatchPlan(array $accounts):array{
+    $groups=[9=>[],10=>[],11=>[]];
+    foreach($accounts as $a)$groups[(int)$a['niche']][]=[(int)$a['id'],$a['handle'],null];
+    $todo=[];
+    for($i=0;$i<max(array_map('count',$groups));$i++){
+        foreach($groups as $group)if(isset($group[$i]))$todo[]=$group[$i];
+    }
+    if(!$todo)throw new DomainException('Nessun profilo disponibile.');
+    return ['total'=>count($todo),'todo'=>$todo,'checked'=>0,'complete'=>0,'errors'=>[],
+        'read'=>0,'added'=>0,'pages'=>0,'failures'=>0,'after'=>0,'tries'=>0,'status'=>'paused',
+        'note'=>'','beat'=>0,'created'=>time(),'source'=>null];
+}
+function vfBatchLock(PDO $db,callable $fn):mixed{
+    if(!$db->query("SELECT GET_LOCK('vf_collect_history',18)")->fetchColumn())throw new DomainException('Raccolta occupata. Riprova.');
+    try{return $fn();}
+    finally{$db->query("SELECT RELEASE_LOCK('vf_collect_history')");}
+}
+function vfBatchPause(array &$s,string $reason):void{
+    $s['status']='paused';$s['note']=$reason;
+}
+function vfBatchLaunch():bool{
+    if(!function_exists('proc_open')||!is_executable('/usr/bin/php')||!is_executable('/usr/bin/setsid'))return false;
+    $env=[];
+    foreach(['VF_DSN','VF_USER','VF_PASS','VF_META_KEY','VF_META_DIR'] as $key){
+        if(getenv($key)!==false)$env[$key]=getenv($key);
+    }
+    $null=['file','/dev/null','a'];
+    // Only the single-file production release is executable. No input from the request.
+    $job=@proc_open(['/usr/bin/setsid','-f','/usr/bin/php',__FILE__,'collect-history'],
+        [['file','/dev/null','r'],$null,$null],$pipes,null,$env);
+    return is_resource($job)&&proc_close($job)===0;
+}
+function vfBatchAction(PDO $db,string $do):void{
+    vfBatchLock($db,function()use($db,$do){
+        $s=vfVault(null,'backfill');
+        if($do==='pause' && ($s['status']??'')==='active'){
+            vfBatchPause($s,'Pausa manuale.');
+        }else{
+            if($do==='start' && !$s){
+                $s=vfBatchPlan($db->query("SELECT id,handle,niche FROM vf_account WHERE ".VF_BATCH_TARGET." ORDER BY followers DESC,id")->fetchAll());
+            }elseif($do!=='resume'||!$s||!$s['todo']||($s['status']==='active'&&$s['beat']>time()-105)){
+                throw new DomainException('Aggiorna lo stato prima di procedere.');
+            }
+            $s['status']='active';$s['beat']=0;$s['failures']=0;
+            $s['expires']=time()+48*3600;
+            $s['until']=time()+30*86400;
+            $s['note']='Avvio in corso.';
+            if(!vfBatchLaunch())vfBatchPause($s,'Avvio automatico non disponibile. Avvia il processo sul server.');
+        }
+        vfVault($s,'backfill');
+    });
+}
+function vfBatchFields(string $handle,?string $cursor,int $limit):string{
+    if(!preg_match('/^(?!.*\.\.)(?!\.)[a-z0-9._]{1,30}(?<!\.)$/D',$handle))throw new UnexpectedValueException();
+    if($cursor!==null&&!preg_match('/^[A-Za-z0-9_\-+=\/.]{1,2048}$/D',$cursor))throw new UnexpectedValueException();
+    $after=$cursor===null?'':'.after('.$cursor.')';
+    return "business_discovery.username($handle){id,username,followers_count,profile_picture_url,media_count,media.limit($limit)".$after.
+        '{id,media_type,media_product_type,timestamp,caption,permalink,like_count,comments_count,thumbnail_url,media_url,view_count}}';
+}
+function vfBatchAdvance(array &$s,?string $next,?string $error=null):void{
+    [$id,$handle,$cursor]=array_shift($s['todo']);
+    if($cursor===null)$s['checked']++;
+    if($next!==null && ($next===$cursor || !preg_match('/^[A-Za-z0-9_\-+=\/.]{1,2048}$/D',$next)))$error='Cursore non valido o ripetuto';
+    if($error!==null){
+        $s['errors'][$handle]=$error;
+        if(++$s['failures']>=10)vfBatchPause($s,'10 profili consecutivi con errori. Controlla Instagram API.');
+    }else{
+        $s['failures']=0;
+        if($next!==null)$s['todo'][]=[$id,$handle,$next];
+        else $s['complete']++;
+    }
+    $s['tries']=0;
+    if(!$s['todo']){$s['status']='done';$s['note']='Raccolta terminata. Controlla eventuali esclusioni.';}
+}
+function vfBatchMedia(array $data):array{
+    $out=[];
+    foreach($data['media']['data']??[] as $m){
+        if(!in_array($m['media_type']??'', ['VIDEO','CAROUSEL_ALBUM'],true))continue;
+        if(!isset($m['id'],$m['timestamp'],$m['permalink'])||strtotime($m['timestamp'])===false)throw new UnexpectedValueException();
+        if($m['media_type']==='VIDEO' && preg_match('~/reels?/~',$m['permalink']))$m['media_product_type']='REELS';
+        $out[]=$m;
+    }
+    return $out;
+}
+function vfBatchStep(PDO $db,array &$s):void{
+    $cfg=vfVault();
+    if(time()>$s['until']){vfBatchPause($s,'Controllo dopo 30 giorni. Riprendi per continuare.');return;}
+    if(empty($cfg['id'])||empty($cfg['token'])){
+        $s['note']='In attesa del collegamento Instagram.';
+        if($s['source']!==null||time()>$s['expires'])vfBatchPause($s,'Collega Instagram e riprendi la raccolta.');
+        return;
+    }
+    $s['source']??=$cfg['id'];
+    if($s['source']!==$cfg['id']){vfBatchPause($s,'Account API cambiato. Ripristina il collegamento iniziale.');return;}
+    if(disk_free_space(__DIR__)<3*1024**3){vfBatchPause($s,'Spazio disponibile inferiore a 3 GB.');return;}
+    $b=vfBudget($db);
+    if($b['wait']||$b['hour']>=VF_BATCH_POLICY['cap']||($b['stamp']&&strtotime($b['stamp'].' UTC')>time()-3600&&vfTestPeak($b['usage'])>=VF_BATCH_POLICY['threshold'])){
+        $s['note']='Attesa automatica per il limite API.';return;
+    }
+    if(time()<$s['after'])return;
+    [$id,$handle,$cursor]=$s['todo'][0];
+    $sql="SELECT * FROM vf_account WHERE id=? AND handle=? AND ".VF_BATCH_TARGET;
+    if(!vfQuery($db,$sql,[$id,$handle])->fetch()){vfBatchAdvance($s,null,'Profilo modificato o inattivo');return;}
+    $s['after']=time()+6;
+    $limit=[200,100,50][$s['tries']]??50;
+    $s['note']='Ultimo tentativo · @'.$handle;
+    try{
+        $fields=vfBatchFields($handle,$cursor,$limit);
+        $GLOBALS['vfTestPolicy']=VF_BATCH_POLICY;
+        try{
+            [$result]=vfGraph(vfDigits($cfg['id']),['fields'=>$fields],$cfg['token']);
+        }catch(DomainException $e){
+            $s['note']='Attesa API.';return;
+        }catch(RuntimeException $e){
+            if($e instanceof PDOException)throw $e;
+            $code=(int)$e->getCode();
+            if(vfBudget($db)['wait']){$s['note']='Attesa automatica per il limite API.';return;}
+            if(in_array($code,[10,190,200],true)){vfBatchPause($s,vfMetaMessage($e));return;}
+            if($code===100){vfBatchAdvance($s,null,'Meta 100 · profilo o campi non disponibili');return;}
+            if(++$s['tries']<=2){$s['after']=time()+60*$s['tries'];$s['note']='Nuovo tentativo con pagina ridotta.';return;}
+            vfBatchPause($s,'Errore Meta '.$code.' dopo tre tentativi.');$s['tries']=0;return;
+        }finally{unset($GLOBALS['vfTestPolicy']);}
+        $d=$result['business_discovery']??[];
+        if(empty($d['id'])||strtolower($d['username']??'')!==$handle){
+            vfBatchAdvance($s,null,'Profilo non disponibile');return;
+        }
+        $raw=$d['media']['data']??[];
+        if(!isset($d['media']['data']) && ($d['media_count']??1)>0){
+            vfBatchAdvance($s,null,'Media non disponibili');return;
+        }
+        $next=$raw?($d['media']['paging']['cursors']['after']??null):null;
+        $d['media']['data']=vfBatchMedia($d);
+        $db->beginTransaction();
+        $a=vfQuery($db,$sql.' FOR UPDATE',[$id,$handle])->fetch();
+        if(!$a)throw new UnexpectedValueException();
+        [, $total,$before]=vfSavePage($db,$a,$d,true);
+        vfQuery($db,"INSERT INTO vf_event(action,account,detail) VALUES('Storico',?,?)",[$id,count($raw).' letti · '.($total-$before).' nuovi']);
+        $db->commit();
+        $s['pages']++;$s['added']+=$total-$before;$s['read']+=count($raw);
+        vfBatchAdvance($s,$next?:null);
+    }catch(UnexpectedValueException $e){
+        if($db->inTransaction())$db->rollBack();
+        vfBatchAdvance($s,null,'Identità, dati o cursore non validi');
+    }
+}
+function vfBatchLoop():void{
+    $db=vfDb();
+    if(!$db->query("SELECT GET_LOCK('vf_history_runner',0)")->fetchColumn())return;
+    while(true){
+        clearstatcache();
+        $delay=vfBatchLock($db,function()use($db){
+            $s=vfVault(null,'backfill');
+            if(($s['status']??'')!=='active')return 0;
+            try{vfBatchStep($db,$s);}
+            catch(Throwable $e){
+                if($db->inTransaction())$db->rollBack();
+                vfBatchPause($s,'Verifica necessaria · '.get_class($e).' '.(int)$e->getCode());
+            }
+            $s['beat']=time();
+            vfVault($s,'backfill');
+            return $s['status']!=='active'?0:(str_starts_with($s['note'],'Attesa')||!$s['source']?30:6);
+        });
+        if(!$delay)break;
+        sleep($delay);
+    }
+}
+function vfBatchPage(PDO $db,string $csrf):void{
+    $s=vfVault(null,'backfill');
+    $cfg=vfVault();$linked=!empty($cfg['token'])&&!empty($cfg['id']);
+    $targets=$db->query("SELECT niche,COUNT(*) n FROM vf_account WHERE ".VF_BATCH_TARGET." GROUP BY niche ORDER BY niche")->fetchAll(PDO::FETCH_KEY_PAIR);
+    echo '<h2>Raccolta dello storico</h2><section>';
+    foreach($targets as $id=>$count)echo '<article>'.vfHtml(VF_NICHES[$id]).'<strong>'.(int)$count.'</strong>profili pubblici attivi</article>';
+    echo '</section><p>Prima gli ultimi 200 contenuti di ogni profilo, poi le pagine precedenti a rotazione. Salviamo dati, link e metriche di reel, video e caroselli. Nessun file multimediale scaricato. La coda dei monitorati resta invariata.</p>
+    <p>Massimo 35 richieste/ora, con pausa al 55% di utilizzo. Puoi chiudere la pagina. Verifica dopo 30 giorni.</p>';
+    if(!$linked)echo '<p><a href="?admin&tab=meta"><b>Collega Instagram ↗</b></a> · Una raccolta in attesa parte automaticamente se colleghi Instagram entro 48 ore dall’avvio.</p>';
+    echo '<form method="post"><input type="hidden" name="csrf" value="'.vfHtml($csrf).'">';
+    if(!$s)echo '<button class="on" name="do" value="start">Avvia raccolta · '.array_sum($targets).' profili</button>';
+    else{
+        $active=$s['status']==='active';
+        $stale=$active&&$s['beat']<time()-105;
+        $label=['active'=>'Attiva','paused'=>'In pausa','done'=>'Terminata'][$s['status']];
+        if($stale)$label=$s['beat']?'Processo non aggiornato':'In attesa del processo';
+        echo '<strong>'.$label.'</strong><span>'.vfHtml($s['note']).'</span>';
+        if($active)echo '<button name="do" value="pause">Pausa raccolta</button>';
+        if($s['todo']&&(!$active||$stale))echo '<button name="do" value="resume">Riprendi raccolta</button>';
+    }
+    echo '<a href="?admin&tab=backfill">Aggiorna stato</a> <a href="/#esplora">Apri Esplora ↗</a></form>';
+    if($s){
+        echo '<section>';
+        foreach(['Primo passaggio'=>$s['checked'].' / '.$s['total'],'Storici completati'=>$s['complete'],'Profili in coda'=>count($s['todo']),'Pagine elaborate'=>$s['pages'],'Post esaminati'=>$s['read'],'Nuovi post'=>$s['added'],'Esclusi o incompleti'=>count($s['errors'])] as $label=>$n)
+            echo '<article><small>'.$label.'</small><strong>'.$n.'</strong></article>';
+        echo '</section><p>Ultimo segnale dal processo · '.($s['beat']?gmdate('d/m/Y H:i:s',$s['beat']).' UTC':'—').'</p>';
+        if(!$linked && $s['status']==='active')echo '<p>Attesa fino al '.gmdate('d/m/Y H:i',$s['expires']).' UTC.</p>';
+        if($s['errors']){
+            echo '<details><summary>Profili da verificare</summary>';
+            foreach($s['errors'] as $name=>$why)echo '<p>@'.vfHtml($name).' · '.vfHtml($why).'</p>';
+            echo '</details>';
+        }
+    }
+    echo '</main></html>';
+}
+
+
+if(PHP_SAPI==='cli' && ($argv[1]??'')==='collect-history'){
+    ini_set('display_errors','0');
+    vfBatchLoop();
+    exit;
+}
 header('Cache-Control: private, no-store');
 header('Vary: Cookie');
 header('X-Robots-Tag: noindex, nofollow, noarchive');

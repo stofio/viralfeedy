@@ -295,7 +295,8 @@ function vfAdmin(PDO $db):void {
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!hash_equals($token,(string)($_POST['csrf']??''))){http_response_code(403);exit;}
         try{
-            if(($_GET['tab']??'')==='import'){
+            if(($_GET['tab']??'')==='backfill')vfBatchAction($db,(string)($_POST['do']??''));
+            elseif(($_GET['tab']??'')==='import'){
                 switch($_POST['do']??''){
                     case 'previewProfiles':
                         unset($_SESSION['vf_import'],$_SESSION['vf_import_done']);
@@ -334,7 +335,7 @@ function vfAdmin(PDO $db):void {
     $tab=$_GET['tab']??'pilot';
     vfPanel($db,$nonce,$token,in_array($tab,['pilot','active','queue'],true));
     echo '<nav>';
-    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API','api_testing'=>'API Testing','import'=>'Importa'] as $k=>$label)
+    foreach(['pilot'=>'Pilota','active'=>'Attivi','review'=>'Revisione','archive'=>'Archivio','queue'=>'Coda','posts'=>'Post','logs'=>'Registro','meta'=>'Instagram API','api_testing'=>'API Testing','import'=>'Importa','backfill'=>'Raccolta'] as $k=>$label)
         echo '<a class="'.($tab===$k?'on':'').'" href="?admin&tab='.$k.'">'.$label.' '.($counts[$k]??'').'</a>';
     echo '</nav><main><b>'.vfHtml($message).'</b>';
     if($tab==='active'){
@@ -347,6 +348,7 @@ function vfAdmin(PDO $db):void {
             echo '<small>'.vfHtml($label).' · '.($totals[$id]??0).'</small> &nbsp; ';
     }
     if($tab==='import'){vfImportProfilesPage($db,$niches,$token);echo '</main></html>';return;}
+    if($tab==='backfill'){vfBatchPage($db,$token);return;}
     if($tab==='meta'){vfMetaPage($token,$nonce);return;}
     if($tab==='api_testing'){vfTestPage($db,$nonce,$token);return;}
     if($tab==='posts'){
