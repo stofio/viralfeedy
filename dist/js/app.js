@@ -20,9 +20,16 @@ function persistAccountScope(){
 }
 async function getSavedAccounts(change){
   const res=await fetch('?saved_accounts',change?{method:'POST',headers:{'Content-Type':'application/json','X-VF-CSRF':accountToken},body:JSON.stringify(change)}:{cache:'no-store'});
-  if(!res.ok)throw Error();
+  if(res.status===403&&change){await getSavedAccounts();return getSavedAccountsRetry(change)}
   const result=await res.json();
-  if(!Array.isArray(result.accounts))throw Error();
+  if(!res.ok||!Array.isArray(result.accounts)||typeof result.csrf!=='string')throw Error(result.error||'Salvataggi non disponibili.');
+  data.accountSaved=result.accounts;accountToken=result.csrf;
+  selectedAccounts=selectedAccounts.filter(h=>data.accountSaved.includes(h));
+}
+async function getSavedAccountsRetry(change){
+  const res=await fetch('?saved_accounts',{method:'POST',headers:{'Content-Type':'application/json','X-VF-CSRF':accountToken},body:JSON.stringify(change)});
+  const result=await res.json();
+  if(!res.ok||!Array.isArray(result.accounts))throw Error(result.error||'Salvataggi non disponibili.');
   data.accountSaved=result.accounts;accountToken=result.csrf;
   selectedAccounts=selectedAccounts.filter(h=>data.accountSaved.includes(h));
 }
@@ -45,7 +52,7 @@ async function saveAccount(handle){
       btn.setAttribute('aria-pressed',String(active));btn.title=label;btn.setAttribute('aria-label',label);
     }
     notify(saved?'Account salvato':'Account rimosso');
-  }catch{notify('Salvataggio account non disponibile. Riprova.')}
+  }catch(err){notify(err.message||'Salvataggio account non disponibile. Riprova.')}
   finally{accountBusy=false}
 }
 function setAccountScope(scope){
@@ -55,6 +62,32 @@ function selectAccounts(){
   const accounts=(data.accountSaved??[]).map(h=>index.byId.get(h)).filter(Boolean);
   if(!accounts.length){notify('Salva prima almeno un account.');return}
   show('Seleziona account salvati',`<form id="account-select" class="fields"><div class="folder-checks">${accounts.map(p=>`<label class="check"><input type="checkbox" name="handles" value="${esc(p.handle)}" ${selectedAccounts.includes(p.handle)?'checked':''}>@${esc(p.handle)}</label>`).join('')}</div><button class="primary">Applica</button></form>`);
+}
+async function historyRequest(change){
+  if(change&&!accountToken)await getSavedAccounts();
+  const res=await fetch('?saved_history',change?{method:'POST',headers:{'Content-Type':'application/json','X-VF-CSRF':accountToken},body:JSON.stringify(change)}:{cache:'no-store'});
+  const result=await res.json();
+  if(!res.ok)throw Error(result.error||'Raccolta non disponibile.');
+  return result;
+}
+async function openSavedHistory(){
+  try{
+    const s=await historyRequest();
+    const accounts=(data.accountSaved??[]).map(h=>index.byId.get(h)).filter(Boolean);
+    const status=s.status==='idle'?'Nessuna raccolta':s.status==='active'?'In corso':s.status==='paused'?'In pausa':'Terminata';
+    show('Raccogli tutti i post',`<div class="fields"><p><strong>${status}</strong> · ${s.complete}/${s.total} profili completati · ${s.added} nuovi post · ${s.errors} non disponibili</p><p role="status">${esc(s.note)}</p>
+      ${s.queued?`<div class="btns"><button class="secondary" data-action="history-refresh">Aggiorna stato</button>${s.status==='active'&&!s.stale?'<button class="secondary" data-action="history-pause">Pausa</button>':'<button class="primary" data-action="history-resume">Riprendi</button>'}</div>`:
+      `<form id="saved-history-form" class="fields"><p>Seleziona i profili. La raccolta recupera tutte le pagine disponibili, anche a scheda chiusa; rispetta i limiti Meta.</p><button type="button" class="secondary" data-action="history-select-all">Seleziona tutti</button><div class="folder-checks">${accounts.map(p=>`<label class="check"><input type="checkbox" name="handles" value="${esc(p.handle)}">@${esc(p.handle)}</label>`).join('')}</div><button class="primary" ${accounts.length?'':'disabled'}>Avvia raccolta</button></form>`}
+      </div>`);
+  }catch(err){notify(err.message)}
+}
+let historyBusy=false;
+async function savedHistoryCommand(doAction,handles=[]){
+  if(historyBusy)return;
+  if(doAction==='start'&&!handles.length){notify('Seleziona almeno un account.');return}
+  historyBusy=true;
+  try{await historyRequest({do:doAction,handles});await openSavedHistory()}catch(err){notify(err.message)}
+  finally{historyBusy=false}
 }
 function accountScopeBar(){
   return `<div class="folders account-scope" role="group" aria-label="Filtra per account">
@@ -135,7 +168,11 @@ function shell() {
     if (n.dataset.page===page) n.setAttribute('aria-current','page');
     else n.removeAttribute('aria-current');
   }
-  for(const btn of $$('.view-toggle button')) btn.setAttribute('aria-pressed',btn.dataset.action===data.layout);
+  for(const btn of $$('.view-toggle button')){
+    if(btn.dataset.action==='grid6')btn.hidden=page!=='esplora';
+    if(btn.dataset.action==='grid'){btn.title=page==='esplora'?'Griglia 4 colonne':'Griglia';btn.setAttribute('aria-label',btn.title);btn.innerHTML=page==='esplora'?'4':icon('grid');btn.classList.toggle('feed-density',page==='esplora');}
+    btn.setAttribute('aria-pressed',btn.dataset.action===activeLayout());
+  }
   $('.head-actions').hidden=page==='impostazioni';
   $('#title').textContent=names[page];
   $('#search kbd').hidden=!!query.value;
@@ -143,7 +180,7 @@ function shell() {
 }
 
 function renderBar(){
-  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed'||page==='esplora',page==='esplora')+(page==='esplora'?accountScopeBar():page==='salvati'?'<div class="folders"><button class="folder-chip" data-action="view-saved-posts">Vedi tutti i post degli account salvati</button></div>':'');
+  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed'||page==='esplora',page==='esplora')+(page==='esplora'?accountScopeBar():page==='salvati'?'<div class="folders"><button class="folder-chip" data-action="view-saved-posts">Vedi tutti i post degli account salvati</button><button class="folder-chip" data-action="collect-saved">Raccogli tutti i post</button></div>':'');
 }
 async function results(){
   const ticket=++requestId;
@@ -177,7 +214,7 @@ async function results(){
   const searching=!!query.value.trim(),changed=!collection&&custom(filters,discover?{...feedDefaults,type:applied.esplora.type,sort:'recent'}:feed?feedDefaults:defaultFilters);
   const f=filters;
   const summary=collection?[]:[f.niche,f.sub,nation(f.country),langName(f.language),
-    f.type==='reel'?(discover?'Reel e video':'Reel'):f.type==='post'?'Post':f.type==='carousel'?'Caroselli':f.type==='image'?'Immagini':'',f.days!=='0'?periods[f.days]:'',
+    f.type==='reel'?(discover?'Reel e video':'Reel'):f.type==='post'?'Post':f.type==='carousel'?'Caroselli':f.type==='image'?'Immagini':'',f.round?'Round '+f.round:'',f.source==='manual'?'Aggiunti manualmente':f.source==='research'?'Ricerca e catalogo':'',f.days!=='0'?periods[f.days]:'',
     f.kind==='org'?'Organizzazioni':f.kind==='people'?'Persone e creator':'',
     f.minFollowers!==''?'≥ '+fmt(f.minFollowers)+' follower':f.measured?'Follower rilevati':'',
     f.minViews!==''?'≥ '+fmt(f.minViews)+' visualizzazioni':'',
@@ -193,8 +230,9 @@ async function results(){
     ${page==='feed'&&links.length?action('add','Aggiungi link','plus','','add-link'):''}
     ${page==='account'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 50</button>`:''}
     ${page==='esplora'?action('sources','Fonti e date','help','','credit-link'):''}`;
-  host.className='posts '+data.layout;
-  host.innerHTML=current.length?(discover?current:current.slice(pageNo*pageSize,(pageNo+1)*pageSize)).map(p=>card(p,data)).join(''):discover&&(feedUnavailable||(!searching&&!changed&&!discoveries.size&&accountScope==='all'))?'<div class="empty"><h2>'+(feedUnavailable?'Feed non disponibile':'Ancora nessun post')+'</h2><p>'+(feedUnavailable?'Ricarica per riprovare.':'Prova un altro formato o torna dopo la prossima raccolta.')+'</p><a class="primary" href="#account">Esplora gli account</a></div>':discover&&accountScope!=='all'&&!searching?'<div class="empty"><h2>Nessun post per questi account</h2><p>Salva altri account o modifica la selezione e i filtri.</p><a class="primary" href="#salvati">Account salvati</a></div>':page==='salvati'&&!data.accountSaved?.length?'<div class="empty"><h2>Nessun account salvato</h2><p>Salva un account dal catalogo o da un post.</p><a class="primary" href="#account">Esplora gli account</a></div>':empty(searching,page,folder!=='all',links.length);
+  const renderData={...data,layout:activeLayout()};
+  host.className='posts '+renderData.layout;
+  host.innerHTML=current.length?(discover?current:current.slice(pageNo*pageSize,(pageNo+1)*pageSize)).map(p=>card(p,renderData)).join(''):discover&&(feedUnavailable||(!searching&&!changed&&!discoveries.size&&accountScope==='all'))?'<div class="empty"><h2>'+(feedUnavailable?'Feed non disponibile':'Ancora nessun post')+'</h2><p>'+(feedUnavailable?'Ricarica per riprovare.':'Prova un altro formato o torna dopo la prossima raccolta.')+'</p><a class="primary" href="#account">Esplora gli account</a></div>':discover&&accountScope!=='all'&&!searching?'<div class="empty"><h2>Nessun post per questi account</h2><p>Salva altri account o modifica la selezione e i filtri.</p><a class="primary" href="#salvati">Account salvati</a></div>':page==='salvati'&&!data.accountSaved?.length?'<div class="empty"><h2>Nessun account salvato</h2><p>Salva un account dal catalogo o da un post.</p><a class="primary" href="#account">Esplora gli account</a></div>':empty(searching,page,folder!=='all',links.length);
   end.innerHTML=pages>1?`<form id="page-form">
     <button type="button" class="icon-btn secondary" data-action="page-prev" aria-label="Pagina precedente" ${pageNo?'':'disabled'}>${icon('prev')}</button>
     <label>Pagina <input type="number" name="page" min="1" max="${pages}" inputmode="numeric" value="${pageNo+1}" required> di ${fmt(pages)}</label>
@@ -389,8 +427,9 @@ async function copyLink(id){
   catch{show('Copia link',`<textarea rows="3" readonly>${esc(text)}</textarea>`);$('textarea',dialog).select()}
 }
 
+function activeLayout(){return page==='esplora'?(data.feedLayout??'grid'):data.layout}
 function setLayout(layout) {
-  data.layout=layout;store();shell();results();
+  if(page==='esplora')data.feedLayout=layout;else data.layout=layout;store();shell();results();
 }
 function setFormat(value) {
   readDraft();
@@ -408,7 +447,7 @@ const actions={
   menu:()=>openMenu(true), 'close-menu':()=>openMenu(false),
   sidebar:()=>{data.compact=!data.compact;store();shell()},
   theme:()=>{data.dark=!data.dark;store();shell();if(page==='impostazioni') results()},
-  grid:()=>setLayout('grid'), list:()=>setLayout('list'),
+  grid:()=>setLayout('grid'), grid6:()=>setLayout('grid6'), list:()=>setLayout('list'),
   'change-layout':()=>setLayout(data.layout==='list'?'grid':'list'),
   fold:()=>{folded=!folded;draft={...filters};renderBar();results()},
   format:(_,btn)=>setFormat(btn.dataset.value),
@@ -416,6 +455,9 @@ const actions={
   'clear-extra':()=>{for(const field of $$('#advanced input, #advanced select')){if(field.type==='checkbox')field.checked=false;else field.value=''}},
   reset,clear:()=>{query.value='';pageNo=0;shell();results();query.focus()},
   'save-account':saveAccount,'all-accounts':()=>setAccountScope('all'),'saved-accounts':()=>setAccountScope('saved'),'choose-accounts':selectAccounts,
+  'collect-saved':()=>openSavedHistory(),
+  'history-pause':()=>savedHistoryCommand('pause'),'history-resume':()=>savedHistoryCommand('resume'),'history-refresh':()=>openSavedHistory(),
+  'history-select-all':()=>{for(const c of $$('#saved-history-form input[type=checkbox]'))c.checked=true},
   'view-saved-posts':()=>{accountScope='saved';persistAccountScope();go('esplora')},
   'account-posts':handle=>{showDetail(index.byId.get(handle))},
   save,organize,account,help,sources,copy:copyLink, note:editNote,
@@ -480,6 +522,7 @@ document.addEventListener('submit',e=>{
   e.preventDefault();
   const form=e.target, fields=new FormData(form);
   const values=Object.fromEntries(fields);
+  if(form.id==='saved-history-form'){savedHistoryCommand('start',fields.getAll('handles'));return}
   if(form.id==='account-select'){selectedAccounts=fields.getAll('handles');dialog.close();setAccountScope('selected');return}
   if(form.id==='filters'){readDraft();applyFilters();return}
   if(form.id==='page-form'){

@@ -41,3 +41,9 @@ $astro=vfBatchAstrology($prior,[['id'=>1,'handle'=>'one','niche'=>9],['id'=>2,'h
 check($astro['todo']===[[4,'four',null],[1,'one','keep']] && $astro['checked']===2 && $astro['total']===3,'Only zodiac, preserve history');
 check($astro['parked']===$prior && $astro['added']===116 && count($astro['errors'])===1 && str_ends_with(vfBatchTarget($astro),' AND niche=9'),'Scope guard and counters');
 echo "Testing bounds and format fixtures passed\n";
+check(!str_contains(vfProfileFields('test.profile'),'media.limit'),'Profile request has no post pagination');
+check(str_contains(vfProfileFields('test.profile'),'profile_picture_url'),'Profile avatar included');
+$all=vfBatchMedia(['media'=>['data'=>[['id'=>'10','media_type'=>'IMAGE','timestamp'=>'2026-01-01','permalink'=>'https://www.instagram.com/p/example/']]]],true);
+check(count($all)===1,'Saved account history includes image posts');
+$q=vfBatchPlan([['id'=>1,'niche'=>4,'handle'=>'psych'],['id'=>2,'niche'=>9,'handle'=>'astro'],['id'=>3,'niche'=>12,'handle'=>'cards']]);
+check(count($q['todo'])===3,'Selected history includes all existing niches');

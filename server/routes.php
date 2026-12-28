@@ -1,7 +1,7 @@
 <?php
-if(PHP_SAPI==='cli' && ($argv[1]??'')==='collect-history'){
+if(PHP_SAPI==='cli' && in_array($argv[1]??'', ['collect-history','collect-saved','collect-profiles'],true)){
     ini_set('display_errors','0');
-    vfBatchLoop();
+    vfBatchLoop(match($argv[1]){'collect-saved'=>'saved-history','collect-profiles'=>'profiles',default=>'backfill'});
     exit;
 }
 header('Cache-Control: private, no-store');
@@ -15,7 +15,7 @@ header('Strict-Transport-Security: max-age=31536000');
 ini_set('display_errors','0');
 try{$allowed=vfAccess();}catch(Throwable $e){http_response_code(503);exit('Accesso non disponibile');}
 if(!$allowed){
-    foreach(['login','admin','directory','posts','asset','saved_accounts'] as $route){
+    foreach(['login','admin','directory','posts','asset','saved_accounts','saved_history'] as $route){
         if(isset($_GET[$route])){
 
             http_response_code(401);
@@ -157,30 +157,73 @@ if(isset($_GET['directory']) || isset($_GET['admin'])){
     catch(Throwable $e){error_log('Viralfeedy: Pokémon TCG import pending. Check directory database configuration and grants.');}
     try{vfSeedItalianAstro(vfDb());}
     catch(Throwable $e){error_log('Viralfeedy: Italian astrology import pending. Check directory database configuration and grants.');}
+    try{
+        $db=vfDb();$action='Astrologia Italia dettagli 20261228';
+        if(!vfQuery($db,'SELECT id FROM vf_event WHERE action=? LIMIT 1',[$action])->fetchColumn()){
+            $accounts=vfQuery($db,"SELECT id,handle,niche FROM vf_account WHERE niche=9 AND state='active' AND is_public=1 AND measured IS NULL AND reason LIKE ?",['Astrologia Italia 20261228%'])->fetchAll();
+            vfQueueProfiles($db,$accounts);
+            vfQuery($db,'INSERT INTO vf_event(action,detail) VALUES(?,?)',[$action,count($accounts).' profili in coda']);
+        }
+    }catch(Throwable $e){error_log('Viralfeedy: Italian profile metadata pending.');}
+
 }
 // Apply filters before paging. Limit the wide caption/thumbnail fetch to one page.
 // Reserved private-beta administrator ID (no registered users yet).
 const VF_SAVED_ACCOUNT_OWNER=0;
-function vfSavedAccounts(PDO $db):array{
-    return vfQuery($db,"SELECT a.handle FROM vf_follow f JOIN vf_account a ON a.id=f.account WHERE f.user_id=? AND a.is_public=1 AND a.state='active' AND a.niche IN (".vfNicheIds().") ORDER BY a.handle",[VF_SAVED_ACCOUNT_OWNER])->fetchAll(PDO::FETCH_COLUMN);
+function vfSavedAccounts(PDO $db,?array $change=null):array{
+    // The private beta has one administrator. Use its encrypted server vault,
+    // independent of whether the optional registration table has been installed.
+    if(!$db->query("SELECT GET_LOCK('vf_bookmarks',5)")->fetchColumn())throw new DomainException('Salvataggi occupati.');
+    try{
+        $state=vfVault(null,'bookmarks');
+        if(!isset($state['accounts'])){
+            try{
+                $old=vfQuery($db,"SELECT a.handle FROM vf_follow f JOIN vf_account a ON a.id=f.account WHERE f.user_id=?",[VF_SAVED_ACCOUNT_OWNER])->fetchAll(PDO::FETCH_COLUMN);
+            }catch(PDOException $e){
+                if(!in_array((int)($e->errorInfo[1]??0),[1146,1142],true))throw $e;
+                $old=[];
+            }
+            $state=['accounts'=>$old];vfVault($state,'bookmarks');
+        }
+        if($change!==null){
+            $handle=$change['handle'];
+            if($change['saved']){
+                if(!vfQuery($db,"SELECT id FROM vf_account WHERE handle=? AND is_public=1 AND state='active' AND niche IN (".vfNicheIds().")",[$handle])->fetchColumn())throw new DomainException('Account non disponibile.');
+                $state['accounts']=array_values(array_unique([...$state['accounts'],$handle]));
+            }else $state['accounts']=array_values(array_filter($state['accounts'],fn($h)=>$h!==$handle));
+            vfVault($state,'bookmarks');
+        }
+        $active=[];
+        foreach(array_chunk($state['accounts'],500) as $chunk){
+            $marks=implode(',',array_fill(0,count($chunk),'?'));
+            $active=array_merge($active,vfQuery($db,"SELECT handle FROM vf_account WHERE handle IN ($marks) AND is_public=1 AND state='active' AND niche IN (".vfNicheIds().")",$chunk)->fetchAll(PDO::FETCH_COLUMN));
+        }
+        sort($active);return $active;
+    }finally{$db->query("SELECT RELEASE_LOCK('vf_bookmarks')");}
 }
-if(isset($_GET['saved_accounts'])){
+function vfAccountCsrf():void{
+    if(!isset($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'],(string)($_SERVER['HTTP_X_VF_CSRF']??''))){http_response_code(403);exit('{"error":"Sessione scaduta. Ricarica la pagina."}');}
+}
+if(isset($_GET['saved_accounts'])||isset($_GET['saved_history'])){
     header('Content-Type: application/json');
     try{
-        $db=vfDb();
+        $db=vfDb();$r=null;
         if($_SERVER['REQUEST_METHOD']==='POST'){
-            if(!isset($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'],(string)($_SERVER['HTTP_X_VF_CSRF']??''))){http_response_code(403);exit('{}');}
-            $r=json_decode(file_get_contents('php://input',false,null,0,4096),true,8,JSON_THROW_ON_ERROR);
-            $handle=$r['handle']??null;
-            if(!is_string($handle)||!preg_match('/^[a-z0-9_.]{1,30}$/D',$handle)||!is_bool($r['saved']??null)){http_response_code(400);exit('{}');}
-            if($r['saved']){
-                vfQuery($db,"INSERT IGNORE INTO vf_follow(user_id,account) SELECT ?,id FROM vf_account WHERE handle=? AND is_public=1 AND state='active' AND niche IN (".vfNicheIds().")",[VF_SAVED_ACCOUNT_OWNER,$handle]);
-            }else{
-                vfQuery($db,"DELETE f FROM vf_follow f JOIN vf_account a ON a.id=f.account WHERE f.user_id=? AND a.handle=?",[VF_SAVED_ACCOUNT_OWNER,$handle]);
-            }
+            vfAccountCsrf();
+            $r=json_decode(file_get_contents('php://input',false,null,0,300001),true,8,JSON_THROW_ON_ERROR);
         }elseif($_SERVER['REQUEST_METHOD']!=='GET'){http_response_code(405);exit('{}');}
-        echo json_encode(['accounts'=>vfSavedAccounts($db),'csrf'=>$_SESSION['csrf']],JSON_THROW_ON_ERROR);
-    }catch(Throwable $e){http_response_code(503);echo '{}';}
+        if(isset($_GET['saved_history'])){
+            if($r!==null)vfSavedHistoryAction($db,$r);
+            $s=vfVault(null,'saved-history');
+            echo json_encode(['status'=>$s['status']??'idle','total'=>$s['total']??0,'complete'=>$s['complete']??0,
+                'queued'=>count($s['todo']??[]),'added'=>$s['added']??0,'errors'=>count($s['errors']??[]),
+                'note'=>$s['note']??'','stale'=>($s['status']??'')==='active'&&($s['beat']??0)<time()-105],JSON_THROW_ON_ERROR);
+        }else{
+            if($r!==null && (!is_array($r)||!is_string($r['handle']??null)||!preg_match('/^[a-z0-9_.]{1,30}$/D',$r['handle'])||!is_bool($r['saved']??null))){http_response_code(400);exit('{}');}
+            echo json_encode(['accounts'=>vfSavedAccounts($db,$r),'csrf'=>$_SESSION['csrf']],JSON_THROW_ON_ERROR);
+        }
+    }catch(DomainException $e){http_response_code(409);echo json_encode(['error'=>$e->getMessage()]);}
+    catch(Throwable $e){error_log('Viralfeedy bookmarks/history: '.get_class($e).' '.(int)$e->getCode());http_response_code(503);echo '{"error":"Servizio non disponibile."}';}
     exit;
 }
 function vfBrowse(PDO $db,array $r):array{
@@ -198,18 +241,16 @@ function vfBrowse(PDO $db,array $r):array{
         }
         $scope=$r['accountScope']??'all';
         if($scope==='saved'||$scope==='selected'){
-            $where.=' AND EXISTS(SELECT 1 FROM vf_follow sa WHERE sa.account=a.id AND sa.user_id=?)';
-            $args[]=VF_SAVED_ACCOUNT_OWNER;
-            if($scope==='selected'){
-                $handles=array_values(array_unique(array_filter(array_slice(is_array($r['accounts']??null)?$r['accounts']:[],0,5000),fn($h)=>is_string($h)&&preg_match('/^[a-z0-9_.]{1,30}$/D',$h))));
-                if(!$handles)return ['rows'=>[],'count'=>0,'page'=>0];
-                $where.=' AND a.handle IN ('.implode(',',array_fill(0,count($handles),'?')).')';
-                array_push($args,...$handles);
-            }
+            $handles=vfSavedAccounts($db);
+            if($scope==='selected')$handles=array_values(array_intersect($handles,is_array($r['accounts']??null)?array_filter($r['accounts'],'is_string'):[]));
+            if(!$handles)return ['rows'=>[],'count'=>0,'page'=>0];
+            $where.=' AND a.handle IN ('.implode(',',array_fill(0,count($handles),'?')).')';
+            array_push($args,...$handles);
         }
         $where.=match($f['type']??'reel'){
             'carousel'=>" AND p.format='carousel'",
-            'all'=>$profile!==null?'':" AND p.format IN ('reel','video')",
+            'all'=>'',
+            'image'=>" AND p.format='image'",
             default=>" AND p.format IN ('reel','video')"
         };
         if(!empty($f['niche'])){$where.=' AND a.niche=?';$args[]=array_search($f['niche'],VF_NICHES,true)?:0;}
@@ -285,9 +326,16 @@ if(isset($_GET['admin'])||isset($_GET['directory'])){
         }else{
             header('Content-Type: application/json');
             if(!getenv('VF_DIRECTORY'))exit('null');
-            $rows=vfDb()->query("SELECT handle,name,avatar,niche,pilot AS sample,subtopic AS sub,
+            $rows=vfDb()->query("SELECT a.handle,a.name,a.avatar,a.niche,a.pilot AS sample,a.subtopic AS sub,
                 COALESCE(country,'') AS country,COALESCE(lang,'') AS language,COALESCE(kind,'c') AS kind,
-                followers,measured AS date FROM vf_account WHERE niche IN (".vfNicheIds().") AND state='active' AND is_public=1")->fetchAll();
+                followers,measured AS date,COALESCE(CAST(r.detail AS UNSIGNED),1) AS round,
+                IF(r.id IS NOT NULL,r.action='Import round',IF(a.reason REGEXP ' · [0-9a-f]{12}$',1,0)) AS manual,
+                (SELECT detail FROM vf_event WHERE account=a.id AND action='Profile biography' ORDER BY id DESC LIMIT 1) AS biography,
+                (SELECT detail FROM vf_event WHERE account=a.id AND action='Profile website' ORDER BY id DESC LIMIT 1) AS website,
+                (SELECT detail FROM vf_event WHERE account=a.id AND action='Profile follows_count' ORDER BY id DESC LIMIT 1) AS follows_count,
+                (SELECT detail FROM vf_event WHERE account=a.id AND action='Profile media_count' ORDER BY id DESC LIMIT 1) AS media_count
+                FROM vf_account a LEFT JOIN vf_event r ON r.id=(SELECT MAX(e.id) FROM vf_event e WHERE e.account=a.id AND e.action IN ('Import round','Research round'))
+                WHERE a.niche IN (".vfNicheIds().") AND a.state='active' AND a.is_public=1")->fetchAll();
             foreach($rows as &$row)$row['niche']=VF_NICHES[$row['niche']];
             unset($row);
             echo json_encode(isset($_GET['taxonomy'])?['items'=>$rows,'taxonomy'=>vfTaxonomy()]:$rows,JSON_THROW_ON_ERROR);

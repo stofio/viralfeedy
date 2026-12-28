@@ -15,7 +15,7 @@ function check(name,label,on){
 }
 export const subs=(index,f)=>({'':'Sottonicchia',...pairs([...index.topics.keys()].filter(x=>!f.niche||index.topics.get(x).has(f.niche)).sort((a,b)=>a.localeCompare(b,'it')))});
 export function filterBar(index,f,folded,feed,discover=false){
-  const formats=discover?[['reel','reel','Reel e video'],['carousel','layers','Caroselli']]:feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
+  const formats=discover?[['reel','reel','Reel e video'],['carousel','layers','Caroselli'],['image','photo','Immagini'],['all','grid','Tutti']]:feed?[['','grid','Tutti'],['reel','reel','Reel'],['post','photo','Post']]:[['','globe','Tutti'],['IT','flag','Italia']];
   const value=feed?f.type:f.country;
   const countries={'':'Tutti i paesi',...pairs(index.regions,nation)};
   return `<form id="filters" class="filters${folded?' folded':''}${feed?' feed-filter':''}">
@@ -27,6 +27,7 @@ export function filterBar(index,f,folded,feed,discover=false){
       ${field('niche','Nicchia',{'':'Nicchia',...pairs(index.niches)},f.niche,'layers')}
       ${feed?field('days','Periodo',periods,f.days,'calendar'):field('country','Paese associato',countries,f.country,'pin')}
       ${field('sub','Sottonicchia',subs(index,f),f.sub,'branch')}
+       ${!feed?field('round','Round',{'':'Tutti i round',...pairs((index.rounds??[1]).map(String),v=>'Round '+v)},f.round,'layers')+field('source','Origine',{'':'Tutte le origini',manual:'Aggiunti manualmente',research:'Ricerca e catalogo'},f.source,'user'):''}
       ${field('sort','Ordina per',discover?{recent:'Più recenti',score:'Viralità',views:'Visualizzazioni',likes:'Mi piace',comments:'Commenti'}:feed?postSort:sortNames,f.sort,'sort')}
     </div>
     <div class="filter-end">
@@ -143,6 +144,11 @@ export function detail(p,data,position,total,parent=null){
     if(p.country)rows.push(['pin','Paese associato',nation(p.country)]);
     if(p.language)rows.push(['globe','Lingua indicativa',langName(p.language)]);
     if(p.followers!=null)rows.push(['user','Follower',fmt(p.followers)],['calendar','Rilevazione',showDate(p.date)]);
+    if(p.follows_count!=null&&/^\d+$/.test(p.follows_count))rows.push(['user','Seguiti',fmt(Number(p.follows_count))]);
+    if(p.media_count!=null&&/^\d+$/.test(p.media_count))rows.push(['photo','Contenuti Instagram',fmt(Number(p.media_count))]);
+    if(p.website)rows.push(['globe','Sito web',p.website]);
+    if(p.round)rows.push(['layers','Round',String(p.round)]);
+    if(p.manual)rows.push(['user','Origine','Aggiunto manualmente']);
     if(p.kind!=='c')rows.push(['user','Tipo',p.kind==='o'?'Organizzazione':'Persona']);
   }else{
     if(p.published)rows.push(['calendar','Pubblicazione',showDate(p.published)]);
@@ -153,7 +159,7 @@ export function detail(p,data,position,total,parent=null){
     ${parent?action('profile-back','Torna al profilo','prev',parent,'secondary profile-back'):''}
     <h2 id="dialog-title">${identity(p)}</h2>
     ${embed?`<div class="post-embed"><p class="muted">Se l'anteprima non si carica, ${external(p.url,"apri su Instagram","instagram")}.</p><iframe src="${esc(embed)}" title="Post Instagram di @${esc(p.handle)}" loading="eager" referrerpolicy="no-referrer" allow="fullscreen; encrypted-media" allowfullscreen></iframe></div>`:''}
-    ${account?'':`<p class="post-text"><b>${postLabel(p)}</b> ${esc(p.caption)}</p>`}
+    ${account?(p.biography?`<p class="post-text">${esc(p.biography)}</p>`:''):`<p class="post-text"><b>${postLabel(p)}</b> ${esc(p.caption)}</p>`}
     <dl class="numbers">${rows.map(([pic,name,v])=>`<div><dt>${icon(pic,17)}${name}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     <div class="outlinks">${account?external(profileURL(p),'Profilo Instagram','instagram','primary')+external(profileURL(p)+'reels/','Reel','reel','secondary'):external(p.url,'Apri su Instagram','instagram','primary')+(p.discovered?'':action('edit-link','Modifica','edit',p.id,'secondary'))}</div>
     <div class="detail-actions">
@@ -164,7 +170,7 @@ export function detail(p,data,position,total,parent=null){
     ${control('note','Scrivi una nota','edit',p.id,'secondary')}
     ${account?control('add','Aggiungi post o reel al feed','plus',p.id,'secondary'):control('delete-link','Elimina dal feed','trash',p.id,'secondary')}</div>
     ${data.notes[p.id]?`<p class="note">${esc(data.notes[p.id])}</p>`:''}
-    <p class="muted">${account?(p.followers!=null?'Follower da FastSocial alla data indicata. ':'')+'Nicchia e paese sono indicativi.':'Link e statistiche inseriti su questo dispositivo.'}</p>
+    <p class="muted">${account?(p.followers!=null?'Follower alla data indicata. ':'')+'Nicchia e paese sono indicativi.':'Link e statistiche inseriti su questo dispositivo.'}</p>
     ${account?`<section class="profile-preview"><div class="profile-preview-head"><h3>Post importati</h3><div class="folders" role="group" aria-label="Ordina post"><button type="button" class="folder-chip" data-action="profile-sort" data-value="recent" aria-pressed="true">Recenti</button><button type="button" class="folder-chip" data-action="profile-sort" data-value="views" aria-pressed="false">Più visti</button><button type="button" class="folder-chip" data-action="profile-sort" data-value="likes" aria-pressed="false">Più apprezzati</button></div></div><div id="profile-results"></div></section>`:''}
     ${!parent&&total>1?`<div class="steps">${control('prev','Precedente','prev')}<small class="muted">${fmt(position+1)} di ${fmt(total)}</small>${control('next','Successivo','next')}</div>`:''}
   </div>`;
@@ -187,7 +193,7 @@ export function settings(data,index,full){
     <button class="row" data-action="account">${icon('user')}<span>${esc(data.name)}<small>Raccolte e note in questo browser</small></span>${icon('edit',18)}</button></section>
     <section class="group"><h2>Aspetto</h2>
       <button class="row" data-action="theme" aria-pressed="${data.dark}">${icon('moon')}<span>Tema scuro</span><span class="toggle"></span></button>
-      <button class="row" data-action="change-layout">${icon(data.layout)}<span>Visualizzazione</span><b>${data.layout==='grid'?'Griglia':'Elenco'}</b>${icon('chevrons',17)}</button>
+      <button class="row" data-action="change-layout">${icon(data.layout)}<span>Visualizzazione</span><b>${data.layout==='list'?'Elenco':data.layout==='grid6'?'Griglia 6':'Griglia'}</b>${icon('chevrons',17)}</button>
     </section>
     <section class="group"><h2>Catalogo${full?' riservato':''}</h2>
       <button class="row" data-action="home">${icon('grid')}<span>Esplora i profili<small>${fmt(index.items.length)} account · ${index.niches.length} nicchie · ${index.topics.size} sottonicchie</small></span>${icon('next',18)}</button>

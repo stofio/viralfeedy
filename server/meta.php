@@ -10,7 +10,7 @@ function vfVault(?array $write=null,bool|string $slot=false):array {
     $root=getenv('VF_META_DIR') ?: '/var/lib/php/sessions/viralfeedy-meta';
     if(!is_dir($root) && !@mkdir($root,0700) && !is_dir($root))throw new RuntimeException();
     if(is_link($root)|| (fileperms($root)&0077) || !is_writable($root))throw new RuntimeException();
-    $file=$root.match($slot){true=>'/auth.v1','attempts'=>'/attempts.v1','apitest'=>'/apitest.v1','backfill'=>'/backfill.v1',default=>'/connection.v1'};
+    $file=$root.match($slot){true=>'/auth.v1','attempts'=>'/attempts.v1','apitest'=>'/apitest.v1','backfill'=>'/backfill.v1','saved-history'=>'/saved-history.v1','profiles'=>'/profiles.v1','bookmarks'=>'/bookmarks.v1',default=>'/connection.v1'};
     if($slot)$key=hash_hkdf('sha256',$key,32,basename($file));
     if($write!==null){
         $nonce=random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);

@@ -196,3 +196,25 @@ test('Italian astrology import uses unique handles and the existing Italy filter
   assert.match(php,/UPDATE vf_account SET country='IT',lang='it' WHERE id=\? AND niche=9 AND state='active' AND is_public=1/);
   assert.match(php,/vfSeedItalianAstro\(vfDb\(\)\)/);
 });
+
+test('manual and round filters are independent and current accounts default to round 1',()=>{
+  const rows=[{handle:'baseline',id:'baseline',niche:'Astrologia',sub:'Oroscopo'},
+    {handle:'manual',id:'manual',round:2,manual:true,niche:'Astrologia',sub:'Oroscopo'},
+    {handle:'research',id:'research',round:2,manual:false,niche:'Astrologia',sub:'Oroscopo'}].map(p=>({...p,country:'',language:'it'}));
+  const catalog=prepareCatalog(rows);
+  assert.deepEqual(catalog.rounds,[1,2]);
+  assert.deepEqual(filterItems(rows,{...defaultFilters,round:'1'},'',[]).map(p=>p.handle),['baseline']);
+  assert.deepEqual(filterItems(rows,{...defaultFilters,round:'2',source:'manual'},'',[]).map(p=>p.handle),['manual']);
+  assert.deepEqual(filterItems(rows,{...defaultFilters,round:'2',source:'research'},'',[]).map(p=>p.handle),['research']);
+  const bar=filterBar(catalog,{...defaultFilters,round:'2'},false,false);
+  assert.match(bar,/name="round"/);assert.match(bar,/name="source"/);
+});
+test('saved history and profile enrichment have separate queues and bookmarks do not require table writes',()=>{
+  const routes=readFileSync('server/routes.php','utf8'), batch=readFileSync('server/backfill.php','utf8');
+  assert.match(routes,/vfVault\(\$state,'bookmarks'\)/);
+  assert.match(routes,/vfSavedAccounts\(\$db\)/);
+  assert.match(batch,/\$slot='saved-history'/);
+  assert.match(batch,/\$slot='profiles'/);
+  assert.match(batch,/\$profileOnly\?vfProfileFields\(\$handle\)/);
+  assert.match(readFileSync('dist/css/feed.css','utf8'),/\.posts\.grid6\{grid-template-columns:repeat\(6/);
+});

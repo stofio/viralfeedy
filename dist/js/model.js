@@ -1,6 +1,6 @@
 export const defaultFilters=Object.freeze({
   type:'', niche:'', sub:'', country:'', language:'', kind:'', minFollowers:'', measured:false, hide:false,
-  sample:false, sort:'featured', days:'0', minLikes:'', minViews:''
+  sample:false, round:'', source:'', sort:'featured', days:'0', minLikes:'', minViews:''
 });
 export const feedDefaults=Object.freeze({...defaultFilters,sort:'added'});
 export const periods={0:'Sempre',1:'Ultime 24 ore',7:'Ultimi 7 giorni',30:'Ultimi 30 giorni',90:'Ultimi 90 giorni'};
@@ -26,7 +26,7 @@ export const profileURL=p=>'https://www.instagram.com/'+p.handle+'/';
 const compareIt=new Intl.Collator('it',{sensitivity:'base'}).compare;
 export function prepareCatalog(items,taxonomy={}){
   const byId=new Map(),topics=new Map(),regions=new Set(),languagesUsed=new Set();
-  const niches=new Set(Object.keys(taxonomy));
+  const niches=new Set(Object.keys(taxonomy)),rounds=new Set([1]);
   function addTopic(sub,niche){
     if(!topics.has(sub))topics.set(sub,new Set());
     topics.get(sub).add(niche);
@@ -36,6 +36,7 @@ export function prepareCatalog(items,taxonomy={}){
   }
   for(const p of items){
     byId.set(p.id,p);
+    rounds.add(Number(p.round)||1);
     niches.add(p.niche);
     if(p.sub)addTopic(p.sub,p.niche);
     if(p.country)regions.add(p.country);
@@ -44,7 +45,7 @@ export function prepareCatalog(items,taxonomy={}){
     p.priority=p.sample?100+p.sample:p.country==='IT'?800:1000;
   }
   items.sort((a,b)=>a.priority-b.priority||(b.followers??-1)-(a.followers??-1)||compareIt(a.handle,b.handle));
-  return {byId,items,topics,regions:[...regions].sort((a,b)=>compareIt(nation(a),nation(b))),
+  return {byId,items,topics,rounds:[...rounds].sort((a,b)=>a-b),regions:[...regions].sort((a,b)=>compareIt(nation(a),nation(b))),
     languages:[...languagesUsed].sort(),niches:[...niches].sort(compareIt)};
 }
 export function filterItems(items,f,term,saved,collection=null,now=Date.now()){
@@ -58,6 +59,7 @@ export function filterItems(items,f,term,saved,collection=null,now=Date.now()){
     } else if((f.type&&f.type!==p.type)||(f.niche&&f.niche!==p.niche)||(f.sub&&f.sub!==p.sub)
       ||(f.country&&f.country!==p.country)||(f.language&&p.language!==f.language)
       ||(f.kind==='people'&&p.kind==='o')||(f.kind==='org'&&p.kind!=='o')||(f.sample&&!p.sample)
+      ||(f.round&&Number(f.round)!==(Number(p.round)||1))||(f.source==='manual'&&!p.manual)||(f.source==='research'&&p.manual)
       ||(f.measured&&p.followers==null)||hidden?.has(p.id)
       ||(+f.days&&(!p.published||now-new Date(p.published+'T23:59:59').getTime()>+f.days*86400000))
       ||(f.minFollowers!==''&&(p.followers==null||p.followers<+f.minFollowers))

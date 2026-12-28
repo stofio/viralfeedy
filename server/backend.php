@@ -220,6 +220,15 @@ function vfLoadProfiles(PDO $db):array {
     }
     return ['id'=>bin2hex(random_bytes(6)),'until'=>time()+1200,'skip'=>$total-count($unique),'rows'=>array_values($unique)];
 }
+// Existing accounts are round 1; new imports record provenance in the existing
+// event table so the private deployment does not require DDL privileges.
+function vfNextRound(PDO $db):int{
+    return max(2,1+(int)$db->query("SELECT COALESCE(MAX(CAST(detail AS UNSIGNED)),1) FROM vf_event WHERE action IN ('Import round','Research round')")->fetchColumn());
+}
+function vfRegisterImport(PDO $db,array $accounts,int $round,bool $manual):void{
+    $record=$db->prepare('INSERT INTO vf_event(action,account,detail) VALUES(?,?,?)');
+    foreach($accounts as $a)$record->execute([$manual?'Import round':'Research round',$a['id'],(string)$round]);
+}
 function vfCommitProfiles(PDO $db,array $batch):void {
     if(!$batch || time()>$batch['until'] || !hash_equals($batch['id'],(string)($_POST['batch']??'')) || !$batch['rows'])
         throw new DomainException('Anteprima vuota o scaduta. Ricarica il file.');
@@ -227,7 +236,9 @@ function vfCommitProfiles(PDO $db,array $batch):void {
     try{
         $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE');
         vfEnsureNiches($db);
-        $counts=[];$total=0;
+        $counts=[];$total=0;$accounts=[];
+        $round=(int)($_POST['round']??vfNextRound($db));
+        if($round<2||$round>vfNextRound($db))throw new DomainException('Round non valido.');
         foreach(array_chunk($batch['rows'],125) as $rows){
             $params=[];$slots=[];
             foreach($rows as $row){
@@ -239,12 +250,16 @@ function vfCommitProfiles(PDO $db,array $batch):void {
             }
             $sql="INSERT INTO vf_account(handle,name,source_topic,subtopic,lang,country,kind,is_public,niche,state,reason) VALUES ";
             $total+=vfQuery($db,$sql.implode(',',$slots),$params)->rowCount();
+            $marks=implode(',',array_fill(0,count($rows),'?'));
+            $accounts=array_merge($accounts,vfQuery($db,"SELECT id,handle,niche FROM vf_account WHERE handle IN ($marks)",array_column($rows,0))->fetchAll());
         }
         if($total!==count($batch['rows']))throw new RuntimeException();
+        vfRegisterImport($db,$accounts,$round,true);
         vfQuery($db,'INSERT INTO vf_event(action,detail) VALUES(?,?)',['Importazione CSV',"$total profili · ".$batch['id']]);
         $db->commit();
         $_SESSION['vf_import_done']=['id'=>$batch['id'],'total'=>$total,'counts'=>$counts];
         unset($_SESSION['vf_import']);
+        try{vfQueueProfiles($db,$accounts);}catch(Throwable $e){error_log('Viralfeedy profile queue: '.get_class($e).' '.(int)$e->getCode());}
     }catch(Throwable $e){
         if($db->inTransaction())$db->rollBack();
         throw new DomainException('Importazione annullata. Verifica i duplicati e i dati del file.');
@@ -252,7 +267,11 @@ function vfCommitProfiles(PDO $db,array $batch):void {
 }
 function vfImportProfilesPage(PDO $db,array $niches,string $csrf):void {
     $hidden='<input type="hidden" name="csrf" value="'.vfHtml($csrf).'">';
-    echo '<h3>Importa profili</h3><p>Aggiungi profili pubblici agli attivi. I profili esistenti e la coda di monitoraggio restano invariati. Nessuna chiamata a Meta.</p>';
+    echo '<h3>Importa profili</h3><p>Aggiungi profili pubblici agli attivi. I profili esistenti e la coda di monitoraggio restano invariati. I dettagli dei nuovi profili vengono raccolti tramite Meta in coda, senza importare i post.</p>';
+    $job=vfVault(null,'profiles');
+    if($job){echo '<p><b>Dettagli profili:</b> '.(int)$job['complete'].' / '.(int)$job['total'].' · '.count($job['errors']).' non disponibili · '.vfHtml($job['note']).'</p>';
+        if(!empty($job['todo'])&&(($job['status']??'')!=='active'||($job['beat']??0)<time()-105))echo '<form method="post">'.$hidden.'<button name="do" value="resumeProfiles">Riprendi dettagli profili</button></form>';
+    }
     $done=$_SESSION['vf_import_done']??null;
     if($done){
         $counts=vfQuery($db,"SELECT niche,COUNT(*) FROM vf_account WHERE reason LIKE ? AND state='active' GROUP BY niche",['% · '.$done['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -281,8 +300,9 @@ function vfImportProfilesPage(PDO $db,array $niches,string $csrf):void {
         [$n,$lang]=explode('-',$key);
         echo '<tr><td>'.vfHtml($niches[$n]).'</td><td>'.strtoupper($lang).'</td><td>'.$amount.'</td></tr>';
     }
-    echo '</table><p>La selezione editoriale precede la verifica tramite Instagram. La raccolta dei post resta manuale.</p>
+    echo '</table><p>I dettagli dei profili vengono raccolti subito in coda, nel rispetto dei limiti Meta. La raccolta dei post resta separata.</p>
       <form method="post">'.$hidden.'<input type="hidden" name="batch" value="'.vfHtml($batch['id']).'">
+      <label>Round <input type="number" name="round" min="2" max="'.vfNextRound($db).'" value="'.vfNextRound($db).'" required></label>
       <button class="on" name="do" value="commitProfiles">Importa '.$count.' profili attivi</button>
       <button name="do" value="cancelProfiles">Annulla</button></form>';
 }
@@ -304,6 +324,7 @@ function vfAdmin(PDO $db):void {
                         break;
                     case 'commitProfiles': vfCommitProfiles($db,$_SESSION['vf_import']??[]);break;
                     case 'cancelProfiles': unset($_SESSION['vf_import']);break;
+                    case 'resumeProfiles': vfBatchLock($db,function(){ $s=vfVault(null,'profiles'); if(empty($s['todo']))throw new DomainException('Nessun profilo in coda.'); vfQueueActivate($s,'profiles'); },'profiles');break;
                     default: throw new DomainException('Azione sconosciuta.');
                 }
             }elseif(($_POST['do']??'')==='applyV1')vfApplyV1($db);

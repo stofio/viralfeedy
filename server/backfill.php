@@ -15,15 +15,16 @@ function vfBatchPlan(array $accounts):array{
         'read'=>0,'added'=>0,'pages'=>0,'failures'=>0,'after'=>0,'tries'=>0,'status'=>'paused',
         'note'=>'','beat'=>0,'created'=>time(),'source'=>null];
 }
-function vfBatchLock(PDO $db,callable $fn):mixed{
-    if(!$db->query("SELECT GET_LOCK('vf_collect_history',18)")->fetchColumn())throw new DomainException('Raccolta occupata. Riprova.');
+function vfBatchLock(PDO $db,callable $fn,string $slot='backfill'):mixed{
+    $lock='vf_collect_'.($slot==='backfill'?'history':$slot);
+    if(!vfQuery($db,'SELECT GET_LOCK(?,18)',[$lock])->fetchColumn())throw new DomainException('Raccolta occupata. Riprova.');
     try{return $fn();}
-    finally{$db->query("SELECT RELEASE_LOCK('vf_collect_history')");}
+    finally{vfQuery($db,'SELECT RELEASE_LOCK(?)',[$lock]);}
 }
 function vfBatchPause(array &$s,string $reason):void{
     $s['status']='paused';$s['note']=$reason;
 }
-function vfBatchLaunch():bool{
+function vfBatchLaunch(string $slot='backfill'):bool{
     if(!function_exists('proc_open')||!is_executable('/usr/bin/php')||!is_executable('/usr/bin/setsid'))return false;
     $env=[];
     foreach(['VF_DSN','VF_USER','VF_PASS','VF_META_KEY','VF_META_DIR'] as $key){
@@ -31,7 +32,7 @@ function vfBatchLaunch():bool{
     }
     $null=['file','/dev/null','a'];
     // Only the single-file production release is executable. No input from the request.
-    $job=@proc_open(['/usr/bin/setsid','-f','/usr/bin/php',__FILE__,'collect-history'],
+    $job=@proc_open(['/usr/bin/setsid','-f','/usr/bin/php',__FILE__,match($slot){'saved-history'=>'collect-saved','profiles'=>'collect-profiles',default=>'collect-history'}],
         [['file','/dev/null','r'],$null,$null],$pipes,null,$env);
     return is_resource($job)&&proc_close($job)===0;
 }
@@ -64,6 +65,7 @@ function vfBatchAstrology(array $prior,array $accounts,array $events):array{
     return $s;
 }
 function vfBatchTarget(array $s):string{
+    if(in_array($s['scope']??null,['saved','profiles'],true))return "niche IN (".vfNicheIds().") AND state='active' AND is_public=1";
     return VF_BATCH_TARGET.(($s['scope']??null)===9?' AND niche=9':'');
 }
 function vfBatchAction(PDO $db,string $do):void{
@@ -114,10 +116,10 @@ function vfBatchAdvance(array &$s,?string $next,?string $error=null):void{
     unset($s['cooldownRetry']);
     if(!$s['todo']){$s['status']='done';$s['note']='Raccolta terminata. Controlla eventuali esclusioni.';}
 }
-function vfBatchMedia(array $data):array{
+function vfBatchMedia(array $data,bool $all=false):array{
     $out=[];
     foreach($data['media']['data']??[] as $m){
-        if(!in_array($m['media_type']??'', ['VIDEO','CAROUSEL_ALBUM'],true))continue;
+        if(!in_array($m['media_type']??'', ($all?['VIDEO','CAROUSEL_ALBUM','IMAGE']:['VIDEO','CAROUSEL_ALBUM']),true))continue;
         if(!isset($m['id'],$m['timestamp'],$m['permalink'])||strtotime($m['timestamp'])===false)throw new UnexpectedValueException();
         if($m['media_type']==='VIDEO' && preg_match('~/reels?/~',$m['permalink']))$m['media_product_type']='REELS';
         $out[]=$m;
@@ -172,7 +174,8 @@ function vfBatchStep(PDO $db,array &$s):void{
     $limit=vfBatchSize($s['tries'],$b);
     $s['note']='Ultimo tentativo · @'.$handle.' · fino a '.$limit.' post';
     try{
-        $fields=vfBatchFields($handle,$cursor,$limit);
+        $profileOnly=($s['scope']??null)==='profiles';
+        $fields=$profileOnly?vfProfileFields($handle):vfBatchFields($handle,$cursor,$limit);
         $GLOBALS['vfTestPolicy']=VF_BATCH_POLICY;
         try{
             [$result]=vfGraph(vfDigits($cfg['id']),['fields'=>$fields],$cfg['token']);
@@ -188,12 +191,27 @@ function vfBatchStep(PDO $db,array &$s):void{
         if(empty($d['id'])||strtolower($d['username']??'')!==$handle){
             vfBatchAdvance($s,null,'Profilo non disponibile');return;
         }
+        if($profileOnly){
+            $db->beginTransaction();
+            $a=vfQuery($db,$sql.' FOR UPDATE',[$id,$handle])->fetch();
+            if(!$a||($a['ig_id']!==null&&(string)$a['ig_id']!==(string)$d['id']))throw new UnexpectedValueException();
+            vfQuery($db,'UPDATE vf_account SET ig_id=?,name=COALESCE(NULLIF(?,\'\'),name),followers=?,measured=CURDATE(),avatar=? WHERE id=?',
+                [$d['id'],$d['name']??null,$d['followers_count']??null,$d['profile_picture_url']??null,$id]);
+            foreach(['biography','website','follows_count','media_count'] as $key){
+                if(!isset($d[$key])||!is_scalar($d[$key]))continue;
+                // vf_event.detail is VARCHAR(240); retain Unicode characters, not bytes.
+                preg_match('/^.{0,240}/us',(string)$d[$key],$m);
+                vfQuery($db,'INSERT INTO vf_event(action,account,detail) VALUES(?,?,?)',['Profile '.$key,$id,$m[0]??'']);
+            }
+            vfQuery($db,"INSERT INTO vf_event(action,account,detail) VALUES('Profilo aggiornato',?,?)",[$id,'Metadati Instagram · nessun post']);
+            $db->commit();$s['pages']++;vfBatchAdvance($s,null);return;
+        }
         $raw=$d['media']['data']??[];
         if(!isset($d['media']['data']) && ($d['media_count']??1)>0){
             vfBatchAdvance($s,null,'Media non disponibili');return;
         }
         $next=$raw?($d['media']['paging']['cursors']['after']??null):null;
-        $d['media']['data']=vfBatchMedia($d);
+        $d['media']['data']=vfBatchMedia($d,($s['scope']??null)==='saved');
         $db->beginTransaction();
         $a=vfQuery($db,$sql.' FOR UPDATE',[$id,$handle])->fetch();
         if(!$a)throw new UnexpectedValueException();
@@ -207,13 +225,13 @@ function vfBatchStep(PDO $db,array &$s):void{
         vfBatchAdvance($s,null,'Identità, dati o cursore non validi');
     }
 }
-function vfBatchLoop():void{
+function vfBatchLoop(string $slot='backfill'):void{
     $db=vfDb();
-    if(!$db->query("SELECT GET_LOCK('vf_history_runner',0)")->fetchColumn())return;
+    if(!vfQuery($db,'SELECT GET_LOCK(?,0)',[$slot==='backfill'?'vf_history_runner':'vf_runner_'.$slot])->fetchColumn())return;
     while(true){
         clearstatcache();
-        $delay=vfBatchLock($db,function()use($db){
-            $s=vfVault(null,'backfill');
+        $delay=vfBatchLock($db,function()use($db,$slot){
+            $s=vfVault(null,$slot);
             if(($s['status']??'')!=='active')return 0;
             try{vfBatchStep($db,$s);}
             catch(Throwable $e){
@@ -221,12 +239,60 @@ function vfBatchLoop():void{
                 vfBatchPause($s,'Verifica necessaria · '.get_class($e).' '.(int)$e->getCode());
             }
             $s['beat']=time();
-            vfVault($s,'backfill');
+            vfVault($s,$slot);
             return $s['status']!=='active'?0:(str_starts_with($s['note'],'Attesa')||!$s['source']?30:6);
-        });
+        },$slot);
         if(!$delay)break;
         sleep($delay);
     }
+}
+function vfProfileFields(string $handle):string{
+    if(!preg_match('/^(?!.*\.\.)(?!\.)[a-z0-9._]{1,30}(?<!\.)$/D',$handle))throw new UnexpectedValueException();
+    return "business_discovery.username($handle){id,username,name,followers_count,profile_picture_url,biography,website,follows_count,media_count}";
+}
+function vfQueueActivate(array &$s,string $slot):void{
+    $s['status']='active';$s['beat']=0;$s['failures']=0;
+    $s['expires']=time()+48*3600;$s['until']=time()+30*86400;$s['note']='Avvio in corso.';
+    // Save the checkpoint before releasing the lock; the runner takes the same lock.
+    vfVault($s,$slot);
+    if(!vfBatchLaunch($slot)){vfBatchPause($s,'Avvio automatico non disponibile. Riprendi la raccolta.');vfVault($s,$slot);}
+}
+function vfSavedHistoryAction(PDO $db,array $r):void{
+    vfBatchLock($db,function()use($db,$r){
+        $slot='saved-history';$s=vfVault(null,$slot);$do=$r['do']??'';
+        if($do==='pause'&&($s['status']??'')==='active'){
+            vfBatchPause($s,'Pausa manuale.');vfVault($s,$slot);return;
+        }
+        if($do==='resume'&&!empty($s['todo'])&&(($s['status']??'')!=='active'||($s['beat']??0)<time()-105)){
+            vfQueueActivate($s,$slot);return;
+        }
+        if($do!=='start'||!empty($s['todo']))throw new DomainException('Raccolta già in coda. Riprendi o metti in pausa.');
+        $saved=vfSavedAccounts($db);
+        $handles=array_values(array_intersect($saved,is_array($r['handles']??null)?array_filter($r['handles'],'is_string'):[]));
+        if(!$handles)throw new DomainException('Seleziona almeno un account salvato.');
+        $accounts=[];
+        foreach(array_chunk($handles,500) as $chunk){
+            $marks=implode(',',array_fill(0,count($chunk),'?'));
+            $accounts=array_merge($accounts,vfQuery($db,"SELECT id,handle,niche FROM vf_account WHERE handle IN ($marks) AND state='active' AND is_public=1 ORDER BY id",$chunk)->fetchAll());
+        }
+        $s=vfBatchPlan($accounts);$s['scope']='saved';vfQueueActivate($s,$slot);
+    },'saved-history');
+}
+// Enqueue metadata only after insertion, without modifying the history worker.
+function vfQueueProfiles(PDO $db,array $accounts):void{
+    if(!$accounts)return;
+    vfBatchLock($db,function()use($accounts){
+        $slot='profiles';$s=vfVault(null,$slot);
+        if(empty($s['todo'])){$s=vfBatchPlan($accounts);$s['scope']='profiles';}
+        else {
+            $known=array_column($s['todo'],0);
+            foreach($accounts as $a)if(!in_array((int)$a['id'],$known,true)){
+                $s['todo'][]=[(int)$a['id'],$a['handle'],null];$s['total']++;
+            }
+        }
+        if(($s['status']??'')==='active'&&($s['beat']??0)>time()-105)vfVault($s,$slot);
+        else vfQueueActivate($s,$slot);
+    },'profiles');
 }
 function vfBatchPage(PDO $db,string $csrf):void{
     $s=vfVault(null,'backfill');

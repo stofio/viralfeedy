@@ -264,3 +264,20 @@ select{width:100%;height:100%;border:none;appearance:none;background:transparent
 .account-save[aria-pressed=true]{color:var(--accent);background:var(--mint)}
 .card.original .card-foot .account-save{margin-right:auto!important}
 .card-foot button[data-action="account-posts"]{font:inherit;font-size:.8rem;white-space:nowrap}
+
+/* Feed density is independent of the Accounts directory layout. */
+.posts.grid6{grid-template-columns:repeat(6,minmax(0,1fr));gap:12px 10px;margin-top:18px}
+.posts.grid6 .card.original{font-size:.82rem;min-width:0}
+.posts.grid6 .card.original .byline{gap:3px;padding-inline:5px;font-size:.74rem}
+.posts.grid6 .card.original .metrics{gap:4px;padding-inline:2px}
+.posts.grid6 .card.original .metrics span{font-size:.72rem;gap:2px}
+.posts.grid6 .card.original .metrics span:first-child{font-size:.85rem}
+.posts.grid6 .card.original .caption{padding:6px;font-size:.76rem}
+.posts.grid6 .card.original .card-foot .icon-btn{width:29px;height:30px}
+@media(max-width:1250px){.posts.grid6{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:1050px){.posts.grid6{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:760px){.posts.grid6{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:510px){.posts.grid6{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.view-toggle .feed-density[hidden]{display:none}
+.view-toggle .feed-density{font-weight:700;font-size:.86rem}
+@media(max-width:760px){.feed-filter .formats{flex-wrap:wrap}}

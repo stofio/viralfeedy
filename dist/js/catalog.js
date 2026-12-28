@@ -8,6 +8,6 @@ export async function fetchCatalog(){
   if(!response.ok)throw Error('Directory unavailable');
   const {items:directory,taxonomy}=await response.json();
   const items=directory.map(p=>({...p,id:p.handle,type:'account',state:'active',sub:p.sub||'',name:p.name||'',
-    sample:Number(p.sample)||0,followers:p.followers==null?null:Number(p.followers),date:p.date||''}));
+    round:Number(p.round)||1,manual:!!Number(p.manual),sample:Number(p.sample)||0,followers:p.followers==null?null:Number(p.followers),date:p.date||''}));
   return {items,taxonomy,full:false,denied:false};
 }

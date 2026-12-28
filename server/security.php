@@ -25,7 +25,7 @@ function vfAccess():bool{
     $admin=isset($_GET['admin']);
     $login=isset($_GET['login']);
     $security=isset($_GET['security']);
-    $data=isset($_GET['saved_accounts'])||isset($_GET['posts'])||isset($_GET['directory'])||isset($_GET['asset']);
+    $data=isset($_GET['saved_accounts'])||isset($_GET['saved_history'])||isset($_GET['posts'])||isset($_GET['directory'])||isset($_GET['asset']);
     $name='__Host-vfaccess';
     if(!isset($_COOKIE[$name])&&!$login&&!$admin&&!$security)return false;
     session_name($name);
