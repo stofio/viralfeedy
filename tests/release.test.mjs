@@ -19,7 +19,9 @@ test('deployment checks and static asset allowlist',()=>{
   assert.ok(!/<(?:img|script|link) [^>]*(?:href|src)="https?:/.test(page));
   const init=page.match(/<script>(.*?)<\/script>/s)[1];
   assert.ok(php.includes('sha256-'+createHash('sha256').update(init).digest('base64')));
-  assert.ok(!php.includes('file_get_contents('));
+  // Only bounded JSON request bodies are read; static assets use the fixed map.
+  for(const call of php.split('file_get_contents(').slice(1))
+    assert.ok(call.startsWith("'php://input',false,null,"));
   assert.ok(Buffer.byteLength(page)<8000);
   assert.equal(files.size,7);
   for(const [name,file] of files) {

@@ -259,3 +259,8 @@ select{width:100%;height:100%;border:none;appearance:none;background:transparent
  .card.original .metrics span:first-child{font-size:.9rem;gap:1px}
  .card.original .metrics span .icon{height:13px}
 }
+
+.account-scope{margin-top:10px}
+.account-save[aria-pressed=true]{color:var(--accent);background:var(--mint)}
+.card.original .card-foot .account-save{margin-right:auto!important}
+.card-foot button[data-action="account-posts"]{font:inherit;font-size:.8rem;white-space:nowrap}

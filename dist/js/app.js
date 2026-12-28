@@ -7,12 +7,53 @@ import { filterBar, card, collectionBar, empty, settings, detail, action, contro
 const $ = (sel, root=document) => root.querySelector(sel);
 const $$ = (sel, root=document) => [...root.querySelectorAll(sel)];
 const dialog = $('#dialog'), query = $('#query'), popup = $('#popup'), toast = $('#toast');
-const names={account:'Account',esplora:'Esplora',feed:'Il mio feed',collezione:'Collezione',impostazioni:'Impostazioni'};
+const names={account:'Account',salvati:'Account salvati',esplora:'Esplora',feed:'Il mio feed',collezione:'Collezione',impostazioni:'Impostazioni'};
 const mobile=matchMedia('(max-width: 760px)');
-const pageSize=24, applied={account:defaultFilters,esplora:{...feedDefaults,type:'reel',sort:'recent'},feed:feedDefaults};
+const pageSize=24, applied={account:defaultFilters,salvati:defaultFilters,esplora:{...feedDefaults,type:'reel',sort:'recent'},feed:feedDefaults};
 let page,current=[],folder='all',filters={...defaultFilters},draft={...filters},folded=mobile.matches;
 let focusPost=null,noticeTimer,opener,popupButton,lastFocus,pageNo=0;
 let index,data,full,denied,links,linkMap;
+let accountScope='all',selectedAccounts=[],accountToken='',accountBusy=false;
+function persistAccountScope(){
+  try{localStorage.setItem('vf.accountScope',JSON.stringify({scope:accountScope,selected:selectedAccounts}))}catch{}
+}
+async function getSavedAccounts(change){
+  const res=await fetch('?saved_accounts',change?{method:'POST',headers:{'Content-Type':'application/json','X-VF-CSRF':accountToken},body:JSON.stringify(change)}:{cache:'no-store'});
+  if(!res.ok)throw Error();
+  const result=await res.json();
+  if(!Array.isArray(result.accounts))throw Error();
+  data.accountSaved=result.accounts;accountToken=result.csrf;
+  selectedAccounts=selectedAccounts.filter(h=>data.accountSaved.includes(h));
+}
+async function saveAccount(handle){
+  if(accountBusy)return;
+  accountBusy=true;
+  try{
+    if(!accountToken)await getSavedAccounts();
+    const saved=!data.accountSaved.includes(handle);
+    await getSavedAccounts({handle,saved});
+    pageNo=0;render();
+    if(dialog.open&&focusPost)showDetail(focusPost);
+    notify(saved?'Account salvato':'Account rimosso');
+  }catch{notify('Salvataggio account non disponibile. Riprova.')}
+  finally{accountBusy=false}
+}
+function setAccountScope(scope){
+  accountScope=scope;persistAccountScope();pageNo=0;render();
+}
+function selectAccounts(){
+  const accounts=(data.accountSaved??[]).map(h=>index.byId.get(h)).filter(Boolean);
+  if(!accounts.length){notify('Salva prima almeno un account.');return}
+  show('Seleziona account salvati',`<form id="account-select" class="fields"><div class="folder-checks">${accounts.map(p=>`<label class="check"><input type="checkbox" name="handles" value="${esc(p.handle)}" ${selectedAccounts.includes(p.handle)?'checked':''}>@${esc(p.handle)}</label>`).join('')}</div><button class="primary">Applica</button></form>`);
+}
+function accountScopeBar(){
+  return `<div class="folders account-scope" role="group" aria-label="Filtra per account">
+   <button type="button" class="folder-chip" data-action="all-accounts" aria-pressed="${accountScope==='all'}">Tutti gli account</button>
+   <button type="button" class="folder-chip" data-action="saved-accounts" aria-pressed="${accountScope==='saved'}">Account salvati <b>${data.accountSaved?.length??0}</b></button>
+   <button type="button" class="folder-chip" data-action="choose-accounts" aria-pressed="${accountScope==='selected'}">Seleziona account${accountScope==='selected'?' ('+selectedAccounts.length+')':''}</button>
+   </div>`;
+}
+
 const discoveries=new Map();
 let feedUnavailable=false, resultTotal=0, requestId=0, inFlight;
 const findPost=id=>index.byId.get(id)??discoveries.get(id)??linkMap.get(id);
@@ -68,9 +109,10 @@ function shell() {
   html.dataset.theme=data.dark?'dark':'light';
   $('#my-name').textContent=data.name;
   $('#workspace-mode').textContent=full?'Catalogo riservato':'In questo browser';
+  $('#account-count').textContent=data.accountSaved?.length??0;
   $('#saved-count').textContent=data.saved.length;
   $('#saved-count').hidden=!data.saved.length;
-  $('#subtitle').textContent=page==='esplora'?'Reel, video e caroselli · '+index.niches.length+' nicchie':page==='account'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
+  $('#subtitle').textContent=page==='esplora'?'Reel, video e caroselli · '+index.niches.length+' nicchie':page==='salvati'?'I tuoi profili salvati':page==='account'?fmt(index.items.length)+' profili Instagram · '+index.niches.length+' nicchie':
     page==='feed'?'Reel e post aggiunti su questo dispositivo':page==='collezione'?'Profili e contenuti salvati':'';
   query.placeholder=(page==='feed'||page==='esplora')?'Cerca account o descrizione':'Cerca @account, nome o nicchia';
   query.setAttribute('aria-label',query.placeholder);
@@ -91,7 +133,7 @@ function shell() {
 }
 
 function renderBar(){
-  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed'||page==='esplora',page==='esplora');
+  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed'||page==='esplora',page==='esplora')+(page==='esplora'?accountScopeBar():page==='salvati'?'<div class="folders"><button class="folder-chip" data-action="view-saved-posts">Vedi tutti i post degli account salvati</button></div>':'');
 }
 async function results(){
   const ticket=++requestId;
@@ -110,7 +152,7 @@ async function results(){
     if(query.value.trim())await new Promise(resolve=>setTimeout(resolve,220));
     if(ticket!==requestId)return;
     try{
-      const remote=await loadDiscovery({filters,page:pageNo,query:query.value,saved:filters.hide?data.saved.filter(id=>id.startsWith('ig:')):[]},controller.signal);
+      const remote=await loadDiscovery({filters,accountScope,accounts:selectedAccounts,page:pageNo,query:query.value,saved:filters.hide?data.saved.filter(id=>id.startsWith('ig:')):[]},controller.signal);
       if(ticket!==requestId)return;
       current=remote.items;resultTotal=remote.count;pageNo=remote.page;feedUnavailable=false;
     }catch{
@@ -118,7 +160,7 @@ async function results(){
       current=[];resultTotal=0;feedUnavailable=true;
     }
   }else{
-    const pool=collection?members.map(findPost).filter(Boolean):feed?links:index.items;
+    const pool=collection?members.map(findPost).filter(Boolean):feed?links:page==='salvati'?index.items.filter(p=>(data.accountSaved??[]).includes(p.handle)):index.items;
     current=filterItems(pool,filters,query.value,data.saved,members);
     resultTotal=current.length;
   }
@@ -131,17 +173,18 @@ async function results(){
     f.minViews!==''?'≥ '+fmt(f.minViews)+' visualizzazioni':'',
     f.minLikes!==''?'≥ '+fmt(f.minLikes)+' Mi piace':'',f.hide?'Salvati nascosti':'',
     folded&&changed?(feed?postSort:sortNames)[f.sort]:''].filter(Boolean);
+  if(discover&&accountScope!=='all')summary.unshift(accountScope==='saved'?'Account salvati':'Account selezionati');
   const count=fmt(resultTotal)+(resultTotal===1?' risultato':' risultati');
   const pages=Math.ceil(resultTotal/pageSize);
   pageNo=Math.min(pageNo,Math.max(0,pages-1));
   active.hidden=false;
   active.innerHTML=`<div class="summary"><strong>${count}</strong>${summary.length?' · '+esc(summary.join(' · ')):''}</div>
-    ${searching||changed?action('reset','Azzera','clear'):''}
+    ${searching||changed||(discover&&accountScope!=='all')?action('reset','Azzera','clear'):''}
     ${page==='feed'&&links.length?action('add','Aggiungi link','plus','','add-link'):''}
     ${page==='account'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 50</button>`:''}
     ${page==='esplora'?action('sources','Fonti e date','help','','credit-link'):''}`;
   host.className='posts '+data.layout;
-  host.innerHTML=current.length?(discover?current:current.slice(pageNo*pageSize,(pageNo+1)*pageSize)).map(p=>card(p,data)).join(''):discover&&(feedUnavailable||(!searching&&!changed&&!discoveries.size))?'<div class="empty"><h2>'+(feedUnavailable?'Feed non disponibile':'Ancora nessun post')+'</h2><p>'+(feedUnavailable?'Ricarica per riprovare.':'Prova un altro formato o torna dopo la prossima raccolta.')+'</p><a class="primary" href="#account">Esplora gli account</a></div>':empty(searching,page,folder!=='all',links.length);
+  host.innerHTML=current.length?(discover?current:current.slice(pageNo*pageSize,(pageNo+1)*pageSize)).map(p=>card(p,data)).join(''):discover&&(feedUnavailable||(!searching&&!changed&&!discoveries.size&&accountScope==='all'))?'<div class="empty"><h2>'+(feedUnavailable?'Feed non disponibile':'Ancora nessun post')+'</h2><p>'+(feedUnavailable?'Ricarica per riprovare.':'Prova un altro formato o torna dopo la prossima raccolta.')+'</p><a class="primary" href="#account">Esplora gli account</a></div>':discover&&accountScope!=='all'&&!searching?'<div class="empty"><h2>Nessun post per questi account</h2><p>Salva altri account o modifica la selezione e i filtri.</p><a class="primary" href="#salvati">Account salvati</a></div>':page==='salvati'&&!data.accountSaved?.length?'<div class="empty"><h2>Nessun account salvato</h2><p>Salva un account dal catalogo o da un post.</p><a class="primary" href="#account">Esplora gli account</a></div>':empty(searching,page,folder!=='all',links.length);
   end.innerHTML=pages>1?`<form id="page-form">
     <button type="button" class="icon-btn secondary" data-action="page-prev" aria-label="Pagina precedente" ${pageNo?'':'disabled'}>${icon('prev')}</button>
     <label>Pagina <input type="number" name="page" min="1" max="${pages}" inputmode="numeric" value="${pageNo+1}" required> di ${fmt(pages)}</label>
@@ -184,6 +227,7 @@ function applyFilters() {
   render();
 }
 function reset() {
+  if(page==='esplora'){accountScope='all';persistAccountScope()}
   query.value='';
   pageNo=0;
   if (applied[page]) filters=applied[page]={...(page==='esplora'?{...feedDefaults,type:applied.esplora.type,sort:'recent'}:page==='feed'?feedDefaults:defaultFilters)};
@@ -334,6 +378,9 @@ const actions={
   advanced:()=>{readDraft();show('Altri filtri',advanced(index,draft,page==='feed'||page==='esplora',full))},
   'clear-extra':()=>{for(const field of $$('#advanced input, #advanced select')){if(field.type==='checkbox')field.checked=false;else field.value=''}},
   reset,clear:()=>{query.value='';pageNo=0;shell();results();query.focus()},
+  'save-account':saveAccount,'all-accounts':()=>setAccountScope('all'),'saved-accounts':()=>setAccountScope('saved'),'choose-accounts':selectAccounts,
+  'view-saved-posts':()=>{accountScope='saved';persistAccountScope();go('esplora')},
+  'account-posts':handle=>{if(!data.accountSaved?.includes(handle)){notify('Salva prima questo account.');return}selectedAccounts=[handle];accountScope='selected';persistAccountScope();go('esplora')},
   save,organize,account,help,sources,copy:copyLink, note:editNote,
   close:()=>dialog.close(), more:(id,btn)=>more(btn,id), detail:id=>showDetail(findPost(id)),
   next:()=>step(1), prev:()=>step(-1),
@@ -389,6 +436,7 @@ document.addEventListener('submit',e=>{
   e.preventDefault();
   const form=e.target, fields=new FormData(form);
   const values=Object.fromEntries(fields);
+  if(form.id==='account-select'){selectedAccounts=fields.getAll('handles');dialog.close();setAccountScope('selected');return}
   if(form.id==='filters'){readDraft();applyFilters();return}
   if(form.id==='page-form'){
     selectPage(Math.max(0,Math.min(Math.ceil(resultTotal/pageSize)-1,+values.page-1)));return;
@@ -480,6 +528,9 @@ async function boot(){
   full=catalog.full;denied=catalog.denied;
   index=prepareCatalog(catalog.items,catalog.taxonomy);
   data=loadWorkspace(index.byId,full);
+  data.accountSaved=[];
+  try{await getSavedAccounts()}catch{notify('Account salvati non disponibili.')}
+  try{const pref=JSON.parse(localStorage.getItem('vf.accountScope'));if(['all','saved','selected'].includes(pref?.scope))accountScope=pref.scope;if(Array.isArray(pref?.selected))selectedAccounts=pref.selected.filter(h=>data.accountSaved.includes(h))}catch{}
   refreshLinks();
   await restoreDiscovery();
   const zodiac=new URLSearchParams(location.search).get('zodiac');

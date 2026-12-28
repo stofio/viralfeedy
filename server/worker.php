@@ -51,7 +51,7 @@ function vfRun(PDO $db,callable $fetch,?int $selected=null):array{
                 $db->rollBack();return ['error'=>'Raccolta annullata'];
             }
             [$read,$total,$before]=vfSavePage($db,$a,$data);
-            vfQuery($db,'UPDATE vf_monitor SET last_ok=NOW(),attempts=0,error=NULL,lease=NULL,due=NOW()+INTERVAL IF(EXISTS(SELECT 1 FROM vf_follow WHERE account=?),LEAST(hours,24),hours) HOUR WHERE account=?',[$id,$id]);
+            vfQuery($db,'UPDATE vf_monitor SET last_ok=NOW(),attempts=0,error=NULL,lease=NULL,due=NOW()+INTERVAL IF(EXISTS(SELECT 1 FROM vf_follow WHERE account=? AND user_id<>0),LEAST(hours,24),hours) HOUR WHERE account=?',[$id,$id]);
             vfQuery($db,"INSERT INTO vf_event(action,account,detail) VALUES('Sync',?,?)",[$id,"$read letti · ".($total-$before)." nuovi"]);
             vfQuery($db,'UPDATE vf_control SET quota=?,paused=IF(? >=80,1,paused) WHERE id=1',[$quota,$quota??0]);
             $db->commit();

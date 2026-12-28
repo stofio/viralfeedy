@@ -15,7 +15,7 @@ header('Strict-Transport-Security: max-age=31536000');
 ini_set('display_errors','0');
 try{$allowed=vfAccess();}catch(Throwable $e){http_response_code(503);exit('Accesso non disponibile');}
 if(!$allowed){
-    foreach(['login','admin','directory','posts','asset'] as $route){
+    foreach(['login','admin','directory','posts','asset','saved_accounts'] as $route){
         if(isset($_GET[$route])){
 
             http_response_code(401);
@@ -105,6 +105,30 @@ if(isset($_GET['directory']) || isset($_GET['admin'])){
     catch(Throwable $e){error_log('Viralfeedy: Pokémon TCG import pending. Check directory database configuration and grants.');}
 }
 // Apply filters before paging. Limit the wide caption/thumbnail fetch to one page.
+// Reserved private-beta administrator ID (no registered users yet).
+const VF_SAVED_ACCOUNT_OWNER=0;
+function vfSavedAccounts(PDO $db):array{
+    return vfQuery($db,"SELECT a.handle FROM vf_follow f JOIN vf_account a ON a.id=f.account WHERE f.user_id=? AND a.is_public=1 AND a.state='active' AND a.niche IN (".vfNicheIds().") ORDER BY a.handle",[VF_SAVED_ACCOUNT_OWNER])->fetchAll(PDO::FETCH_COLUMN);
+}
+if(isset($_GET['saved_accounts'])){
+    header('Content-Type: application/json');
+    try{
+        $db=vfDb();
+        if($_SERVER['REQUEST_METHOD']==='POST'){
+            if(!isset($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'],(string)($_SERVER['HTTP_X_VF_CSRF']??''))){http_response_code(403);exit('{}');}
+            $r=json_decode(file_get_contents('php://input',false,null,0,4096),true,8,JSON_THROW_ON_ERROR);
+            $handle=$r['handle']??null;
+            if(!is_string($handle)||!preg_match('/^[a-z0-9_.]{1,30}$/D',$handle)||!is_bool($r['saved']??null)){http_response_code(400);exit('{}');}
+            if($r['saved']){
+                vfQuery($db,"INSERT IGNORE INTO vf_follow(user_id,account) SELECT ?,id FROM vf_account WHERE handle=? AND is_public=1 AND state='active' AND niche IN (".vfNicheIds().")",[VF_SAVED_ACCOUNT_OWNER,$handle]);
+            }else{
+                vfQuery($db,"DELETE f FROM vf_follow f JOIN vf_account a ON a.id=f.account WHERE f.user_id=? AND a.handle=?",[VF_SAVED_ACCOUNT_OWNER,$handle]);
+            }
+        }elseif($_SERVER['REQUEST_METHOD']!=='GET'){http_response_code(405);exit('{}');}
+        echo json_encode(['accounts'=>vfSavedAccounts($db),'csrf'=>$_SESSION['csrf']],JSON_THROW_ON_ERROR);
+    }catch(Throwable $e){http_response_code(503);echo '{}';}
+    exit;
+}
 function vfBrowse(PDO $db,array $r):array{
     $f=$r['filters']??[];
     $saved=!empty($r['restore']);
@@ -113,6 +137,17 @@ function vfBrowse(PDO $db,array $r):array{
     $join=" FROM vf_post p JOIN vf_account a ON a.id=p.account";
     $args=[];
     if(!$saved){
+        $scope=$r['accountScope']??'all';
+        if($scope==='saved'||$scope==='selected'){
+            $where.=' AND EXISTS(SELECT 1 FROM vf_follow sa WHERE sa.account=a.id AND sa.user_id=?)';
+            $args[]=VF_SAVED_ACCOUNT_OWNER;
+            if($scope==='selected'){
+                $handles=array_values(array_unique(array_filter(array_slice(is_array($r['accounts']??null)?$r['accounts']:[],0,5000),fn($h)=>is_string($h)&&preg_match('/^[a-z0-9_.]{1,30}$/D',$h))));
+                if(!$handles)return ['rows'=>[],'count'=>0,'page'=>0];
+                $where.=' AND a.handle IN ('.implode(',',array_fill(0,count($handles),'?')).')';
+                array_push($args,...$handles);
+            }
+        }
         $where.=match($f['type']??'reel'){
             'carousel'=>" AND p.format='carousel'",
             default=>" AND p.format IN ('reel','video')"

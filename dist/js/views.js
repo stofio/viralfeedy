@@ -53,6 +53,10 @@ export function saveButton(id,saved){
   const label=saved?'Rimuovi dai salvati':'Salva in Collezione';
   return `<button type="button" data-action="save" data-id="${esc(id)}" class="save icon-btn" aria-pressed="${saved}" aria-label="${label}" title="${label}">${icon('bookmark',20)}</button>`;
 }
+export function accountSaveButton(handle,data,profile=false){
+  const saved=(data.accountSaved??[]).includes(handle),label=saved?'Rimuovi account salvato':'Salva account';
+  return `<button type="button" class="icon-btn account-save${profile?' save':''}" data-action="save-account" data-id="${esc(handle)}" aria-pressed="${saved}" title="${label}" aria-label="${label}">${icon('user',19)}</button>`;
+}
 export function monogram(p){
   const parts=(p.name||p.handle).match(/[\p{L}\p{N}]+/gu)||[p.handle];
   const initials=(parts.length>1?Array.from(parts[0])[0]+Array.from(parts.at(-1))[0]:Array.from(parts[0]).slice(0,2).join('')).toLocaleUpperCase('it');
@@ -86,7 +90,7 @@ export function card(p,data){
         <div class="caption"><p>${esc(p.caption||'')}</p></div>
       </div>
       <div class="card-foot">${control('more','Altre azioni','more',p.id,data.notes[p.id]?'with-note':'')}
-        ${saveButton(p.id,data.saved.includes(p.id))}${control('detail','Espandi','expand',p.id)}</div>
+        ${accountSaveButton(p.handle,data)}${saveButton(p.id,data.saved.includes(p.id))}${control('detail','Espandi','expand',p.id)}</div>
     </article>`;
   }
   const tag=account?p.niche:postLabel(p)+' · '+p.niche;
@@ -94,7 +98,7 @@ export function card(p,data){
   return `<article class="card" data-item="${id}" aria-label="${account?'Profilo':postLabel(p)} di @${p.handle}">
     ${p.discovered?`<button class="vf-cover" type="button" data-action="detail" data-id="${id}" aria-label="Apri ${postLabel(p)} di @${p.handle}"><span>${icon('instagram',28)} @${esc(p.handle)}</span>${p.thumbnail?`<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(p.thumbnail)}" alt="">`:''}<b>${postLabel(p)}</b>${p.score!=null?`<em title="Rispetto alla mediana dei post precedenti dello stesso formato">${p.score.toLocaleString('it-IT',{maximumFractionDigits:2})}×</em>`:''}</button>`:''}
     <button type="button" class="profile" data-action="detail" data-id="${id}" aria-label="Apri scheda di @${p.handle}">${identity(p)}</button>
-    ${saveButton(p.id,data.saved.includes(p.id))}
+    ${account?accountSaveButton(p.handle,data,true):saveButton(p.id,data.saved.includes(p.id))}
     <button type="button" class="topic" data-action="${account?'related':'detail'}" data-id="${id}" title="${esc(tag+' · '+secondary)}">
       <strong>${esc(tag)}</strong><span>${esc(secondary)}</span></button>
     <div class="stats">${account?`${p.followers!=null?`<span title="${fmt(p.followers)} follower · ${showDate(p.date)}"><b>${short(p.followers)}</b> follower</span>`:''}
@@ -103,6 +107,7 @@ export function card(p,data){
       ${!account&&p.published?`<span>${showDate(p.published)}</span>`:''}</div>
     <div class="card-foot">
       ${account?external(profileURL(p),'Profilo','instagram')+external(profileURL(p)+'reels/','Reel','reel'):external(p.url,'Apri su Instagram','instagram')}
+      ${account?action('account-posts','Post','reel',p.handle):accountSaveButton(p.handle,data)}
       ${control('more','Altre azioni','more',p.id,data.notes[p.id]?'with-note':'')}
     </div>
   </article>`;
@@ -146,7 +151,8 @@ export function detail(p,data,position,total){
     <dl class="numbers">${rows.map(([pic,name,v])=>`<div><dt>${icon(pic,17)}${name}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     <div class="outlinks">${account?external(profileURL(p),'Profilo Instagram','instagram','primary')+external(profileURL(p)+'reels/','Reel','reel','secondary'):external(p.url,'Apri su Instagram','instagram','primary')+(p.discovered?'':action('edit-link','Modifica','edit',p.id,'secondary'))}</div>
     <div class="detail-actions">
-    ${action('save',saved?'Salvato':'Salva','bookmark',p.id,saved?'secondary marked':'secondary')}
+    ${accountSaveButton(p.handle,data)}
+    ${action('save',saved?'Salvato in Collezione':'Salva in Collezione','bookmark',p.id,saved?'secondary marked':'secondary')}
     ${control('organize','Organizza in raccolte','folder',p.id,'secondary')}
     ${control('copy','Copia link','copy',p.id,'secondary')}
     ${control('note','Scrivi una nota','edit',p.id,'secondary')}

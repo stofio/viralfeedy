@@ -147,3 +147,13 @@ test('directory shows empty niches, scopes shared topics and filters profiles an
   const posts=index.items.map(p=>combineLink({type:'reel',caption:'',url:'',id:'reel-'+p.id},p));
   assert.deepEqual(filterItems(posts,{...f,type:'reel'},'',[]).map(x=>x.handle),['cards']);
 });
+
+test('saved creator bookmark is separate from the post bookmark',()=>{
+  const creator=data.byId.get('khaby00');
+  const saved={saved:[],accountSaved:['khaby00'],notes:{},layout:'grid'};
+  assert.match(card(creator,saved),/data-action="save-account" data-id="khaby00" aria-pressed="true"/);
+  const post={...combineLink(linkRecord({handle:'khaby00',url:'https://instagram.com/reel/abc_DEFghij/'},data.byId),creator),discovered:true,posted:0};
+  const rendered=card(post,saved);
+  assert.match(rendered,/data-action="save-account" data-id="khaby00" aria-pressed="true"/);
+  assert.match(rendered,/data-action="save" data-id="ig:abc_DEFghij" class="save icon-btn" aria-pressed="false"/);
+});
