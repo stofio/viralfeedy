@@ -180,3 +180,19 @@ test('saving an account does not reset the current page and profile request uses
   assert.match(route,/a\.handle=\?/);
   assert.match(route,/\$args\[\]=\$profile/);
 });
+
+test('Italian astrology import uses unique handles and the existing Italy filter',()=>{
+  const php=readFileSync('server/routes.php','utf8');
+  const data=php.match(/<<<'ITALIAN_ASTRO'\n([\s\S]+?)\nITALIAN_ASTRO;/)[1];
+  const handles=data.split('\n').flatMap(line=>{
+    const [index,...items]=line.split(' ');
+    assert.ok(Number(index)>=0&&Number(index)<=9);
+    return items;
+  });
+  assert.ok(handles.length>=70);
+  assert.equal(new Set(handles).size,handles.length);
+  for(const handle of handles)assert.match(handle,/^[a-z0-9_.]{1,30}$/);
+  assert.match(php,/VALUES\(\?,\?,\?,\?,'IT','it','c',1,9,'active',\?\)/);
+  assert.match(php,/UPDATE vf_account SET country='IT',lang='it' WHERE id=\? AND niche=9 AND state='active' AND is_public=1/);
+  assert.match(php,/vfSeedItalianAstro\(vfDb\(\)\)/);
+});

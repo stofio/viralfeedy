@@ -100,9 +100,63 @@ CARDS;
         throw $e;
     }
 }
+// Italian-language astrology research: one-time, idempotent directory import.
+// Country denotes the target market, not the nationality of the creator.
+function vfSeedItalianAstro(PDO $db):void {
+    $action='Astrologia Italia 20261228';
+    if(vfQuery($db,'SELECT id FROM vf_event WHERE action=? LIMIT 1',[$action])->fetchColumn())return;
+    $db->beginTransaction();
+    try{
+        $db->query('SELECT id FROM vf_control WHERE id=1 FOR UPDATE')->fetchColumn();
+        if(!vfQuery($db,'SELECT id FROM vf_event WHERE action=? LIMIT 1',[$action])->fetchColumn()){
+            vfEnsureNiches($db);
+            // Source-backed handles, grouped by the existing taxonomy.
+            $data=<<<'ITALIAN_ASTRO'
+0 ilsegnozodiacale bianco_mat ivanadicosmo alessio.ballarini scorpione_nellanima rosa_scorpione ceciliasoleecc
+1 simonandthestars unaparolabuonapertutti simonecarponi lumpa23 oroscopo_psycho oroscopodelmese.it oroscopostacce oroscopoletterario oroscocake astromostro_it astroscope_it _oroscopoday oroscopooggi2026 oroscopo.ufficiale il.mio.oroscopo.del.giorno oroscopo_luca francescoilprincipeastrologo oroscopolight oroscopo_luna oroscopodelgiorno oroscopo_branko alexandrasalinareal miooroscopodelgiorno labiondadelloroscopo astrologando_stefano_vighi matteopavesi
+2 anna.maria.pignata jossastrology astromarco gabilussi ilcamminodellestelle astroflorarium coipiediincielo chiaravanni.astrologa la_rotta_di_ulisse i_racconti_del_cielo martimarchetti stella.astrologa astrologidellanuovaera astrieimpiastri galianoloredana ilmaestrodellestelle septimadomus astroaline__ astrobris laviadegliastri malapuella
+3 auraluce_ francesca.tarologa ioverginetupesci
+4 saturno_per_amico astrosaturno_ astrologiarivoluzionaria
+5 fattidiluna iltempiodelsole
+6 luigitorrescerciello ilmerdoscopo orosfumato astrimatti cosmicbbae laspocchiadicartesio luna.vega ilmariele
+7 astrologiavedica.padma mukhya_dasi vivekriccardosardone
+8 astrea.astrologiaevolutiva
+9 astroguide.evo soleluna_astrocoach cristiana_ilcosmodentro ilsentierodellottavacasa chiediloachiara amsala_astrologia federica_reya roberta_pragma starsandthecity auroraastrologia
+ITALIAN_ASTRO;
+            $rows=[];
+            foreach(explode("\n",$data) as $line){
+                [$index,$handles]=explode(' ',$line,2);
+                $topic=VF_SUBTOPICS[9][$index];
+                foreach(explode(' ',$handles) as $handle){
+                    if(!preg_match('/^[a-z0-9_.]{1,30}$/D',$handle)||isset($rows[$handle]))throw new RuntimeException('Invalid Italian astrology seed');
+                    $rows[$handle]=[$handle,$handle,$topic,$topic,$action.' · fonte pubblica, mercato indicativo'];
+                }
+            }
+            $find=$db->prepare('SELECT id,niche,state,is_public,country,lang FROM vf_account WHERE handle=? LIMIT 1');
+            $insert=$db->prepare("INSERT INTO vf_account(handle,name,source_topic,subtopic,country,lang,kind,is_public,niche,state,reason) VALUES(?,?,?,?,'IT','it','c',1,9,'active',?)");
+            // Preserve existing accounts' niche, visibility, engagement data and bookmarks.
+            $update=$db->prepare("UPDATE vf_account SET country='IT',lang='it' WHERE id=? AND niche=9 AND state='active' AND is_public=1");
+            $created=0;$updated=0;$skipped=0;
+            foreach($rows as $handle=>$row){
+                $find->execute([$handle]);$existing=$find->fetch(PDO::FETCH_ASSOC);
+                if(!$existing){$insert->execute($row);$created++;continue;}
+                if((int)$existing['niche']===9 && $existing['state']==='active' && (int)$existing['is_public']===1 && ($existing['country']!=='IT'||$existing['lang']!=='it')){
+                    $update->execute([$existing['id']]);$updated+=$update->rowCount();
+                }else{$skipped++;}
+            }
+            vfQuery($db,'INSERT INTO vf_event(action,detail) VALUES(?,?)',[$action,"$created nuovi profili · $updated aggiornati · $skipped già presenti/non modificati"]);
+        }
+        $db->commit();
+    }catch(Throwable $e){
+        if($db->inTransaction())$db->rollBack();
+        throw $e;
+    }
+}
 if(isset($_GET['directory']) || isset($_GET['admin'])){
     try{vfSeedCards(vfDb());}
     catch(Throwable $e){error_log('Viralfeedy: Pokémon TCG import pending. Check directory database configuration and grants.');}
+    try{vfSeedItalianAstro(vfDb());}
+    catch(Throwable $e){error_log('Viralfeedy: Italian astrology import pending. Check directory database configuration and grants.');}
 }
 // Apply filters before paging. Limit the wide caption/thumbnail fetch to one page.
 // Reserved private-beta administrator ID (no registered users yet).
