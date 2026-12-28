@@ -157,3 +157,26 @@ test('saved creator bookmark is separate from the post bookmark',()=>{
   assert.match(rendered,/data-action="save-account" data-id="khaby00" aria-pressed="true"/);
   assert.match(rendered,/data-action="save" data-id="ig:abc_DEFghij" class="save icon-btn" aria-pressed="false"/);
 });
+
+test('account popup contains bounded profile preview and post popup embeds only canonical Instagram links',async()=>{
+  const {embedURL}=await import('../dist/js/views.js');
+  const creator=data.byId.get('khaby00');
+  const workspace={saved:[],accountSaved:[],notes:{},layout:'grid'};
+  assert.match(detail(creator,workspace,0,1),/id="profile-results"/);
+  const post=combineLink(linkRecord({handle:'khaby00',url:'https://instagram.com/reel/abc_DEFghij/'},data.byId),creator);
+  assert.equal(embedURL(post),'https://www.instagram.com/reel/abc_DEFghij/embed/');
+  assert.equal(embedURL({url:'https://www.instagram.com.evil.example/p/abc_DEFghij/'}),'');
+  const html=detail(post,workspace,0,1,'khaby00');
+  assert.match(html,/src="https:\/\/www.instagram.com\/reel\/abc_DEFghij\/embed\/"/);
+  assert.match(html,/data-action="profile-back" data-id="khaby00"/);
+  assert.match(html,/href="https:\/\/www.instagram.com\/reel\/abc_DEFghij\/"/);
+});
+test('saving an account does not reset the current page and profile request uses exact handle',()=>{
+  const app=readFileSync('dist/js/app.js','utf8');
+  const fn=app.slice(app.indexOf('async function saveAccount('),app.indexOf('function setAccountScope('));
+  assert.doesNotMatch(fn,/pageNo\s*=/);
+  assert.match(fn,/btn\.dataset\.id!==handle/);
+  const route=readFileSync('server/routes.php','utf8');
+  assert.match(route,/a\.handle=\?/);
+  assert.match(route,/\$args\[\]=\$profile/);
+});

@@ -137,6 +137,11 @@ function vfBrowse(PDO $db,array $r):array{
     $join=" FROM vf_post p JOIN vf_account a ON a.id=p.account";
     $args=[];
     if(!$saved){
+        $profile=$r['profile']??null;
+        if($profile!==null){
+            if(!is_string($profile)||!preg_match('/^[a-z0-9_.]{1,30}$/D',$profile))return ['rows'=>[],'count'=>0,'page'=>0];
+            $where.=' AND a.handle=?';$args[]=$profile;
+        }
         $scope=$r['accountScope']??'all';
         if($scope==='saved'||$scope==='selected'){
             $where.=' AND EXISTS(SELECT 1 FROM vf_follow sa WHERE sa.account=a.id AND sa.user_id=?)';
@@ -150,6 +155,7 @@ function vfBrowse(PDO $db,array $r):array{
         }
         $where.=match($f['type']??'reel'){
             'carousel'=>" AND p.format='carousel'",
+            'all'=>$profile!==null?'':" AND p.format IN ('reel','video')",
             default=>" AND p.format IN ('reel','video')"
         };
         if(!empty($f['niche'])){$where.=' AND a.niche=?';$args[]=array_search($f['niche'],VF_NICHES,true)?:0;}

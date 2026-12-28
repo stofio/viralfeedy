@@ -132,8 +132,12 @@ export function empty(searching,page,folder,hasLinks){
   }
   return `<div class="empty">${icon(pic,36)}<h2>${title}</h2><p>${hint}</p>${btn}</div>`;
 }
-export function detail(p,data,position,total){
-  const account=p.type==='account',saved=data.saved.includes(p.id);
+export function embedURL(p){
+  const match=String(p.url??'').match(/^https:\/\/www\.instagram\.com\/(p|reel)\/([A-Za-z0-9_-]{5,32})\/$/);
+  return match?'https://www.instagram.com/'+match[1]+'/'+match[2]+'/embed/':'';
+}
+export function detail(p,data,position,total,parent=null){
+  const account=p.type==='account',saved=data.saved.includes(p.id),embed=account?'':embedURL(p);
   const rows=[['layers','Nicchia',p.niche],['branch','Sottonicchia',p.sub]];
   if(account){
     if(p.country)rows.push(['pin','Paese associato',nation(p.country)]);
@@ -146,7 +150,9 @@ export function detail(p,data,position,total){
     rows.push(...formatStats(p).map(([pic,name,v])=>[pic,name,fmt(v)]));
   }
   return `<div class="detail-body">
+    ${parent?action('profile-back','Torna al profilo','prev',parent,'secondary profile-back'):''}
     <h2 id="dialog-title">${identity(p)}</h2>
+    ${embed?`<div class="post-embed"><p class="muted">Se l'anteprima non si carica, ${external(p.url,"apri su Instagram","instagram")}.</p><iframe src="${esc(embed)}" title="Post Instagram di @${esc(p.handle)}" loading="eager" referrerpolicy="no-referrer" allow="fullscreen; encrypted-media" allowfullscreen></iframe></div>`:''}
     ${account?'':`<p class="post-text"><b>${postLabel(p)}</b> ${esc(p.caption)}</p>`}
     <dl class="numbers">${rows.map(([pic,name,v])=>`<div><dt>${icon(pic,17)}${name}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     <div class="outlinks">${account?external(profileURL(p),'Profilo Instagram','instagram','primary')+external(profileURL(p)+'reels/','Reel','reel','secondary'):external(p.url,'Apri su Instagram','instagram','primary')+(p.discovered?'':action('edit-link','Modifica','edit',p.id,'secondary'))}</div>
@@ -159,7 +165,8 @@ export function detail(p,data,position,total){
     ${account?control('add','Aggiungi post o reel al feed','plus',p.id,'secondary'):control('delete-link','Elimina dal feed','trash',p.id,'secondary')}</div>
     ${data.notes[p.id]?`<p class="note">${esc(data.notes[p.id])}</p>`:''}
     <p class="muted">${account?(p.followers!=null?'Follower da FastSocial alla data indicata. ':'')+'Nicchia e paese sono indicativi.':'Link e statistiche inseriti su questo dispositivo.'}</p>
-    ${total>1?`<div class="steps">${control('prev','Precedente','prev')}<small class="muted">${fmt(position+1)} di ${fmt(total)}</small>${control('next','Successivo','next')}</div>`:''}
+    ${account?`<section class="profile-preview"><div class="profile-preview-head"><h3>Post importati</h3><div class="folders" role="group" aria-label="Ordina post"><button type="button" class="folder-chip" data-action="profile-sort" data-value="recent" aria-pressed="true">Recenti</button><button type="button" class="folder-chip" data-action="profile-sort" data-value="views" aria-pressed="false">Più visti</button><button type="button" class="folder-chip" data-action="profile-sort" data-value="likes" aria-pressed="false">Più apprezzati</button></div></div><div id="profile-results"></div></section>`:''}
+    ${!parent&&total>1?`<div class="steps">${control('prev','Precedente','prev')}<small class="muted">${fmt(position+1)} di ${fmt(total)}</small>${control('next','Successivo','next')}</div>`:''}
   </div>`;
 }
 export function linkForm(creator,post){

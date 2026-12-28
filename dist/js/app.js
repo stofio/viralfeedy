@@ -11,6 +11,7 @@ const names={account:'Account',salvati:'Account salvati',esplora:'Esplora',feed:
 const mobile=matchMedia('(max-width: 760px)');
 const pageSize=24, applied={account:defaultFilters,salvati:defaultFilters,esplora:{...feedDefaults,type:'reel',sort:'recent'},feed:feedDefaults};
 let page,current=[],folder='all',filters={...defaultFilters},draft={...filters},folded=mobile.matches;
+let previewParent=null,profilePage=0,profileSort='recent',profileRequest;
 let focusPost=null,noticeTimer,opener,popupButton,lastFocus,pageNo=0;
 let index,data,full,denied,links,linkMap;
 let accountScope='all',selectedAccounts=[],accountToken='',accountBusy=false;
@@ -32,8 +33,17 @@ async function saveAccount(handle){
     if(!accountToken)await getSavedAccounts();
     const saved=!data.accountSaved.includes(handle);
     await getSavedAccounts({handle,saved});
-    pageNo=0;render();
-    if(dialog.open&&focusPost)showDetail(focusPost);
+    // Saving must not reset the current page, scroll position or media player.
+    shell();
+    if(page==='salvati'||(page==='account'&&filters.hide)||(page==='esplora'&&accountScope!=='all')){
+      renderBar();results();
+    }else if(page==='esplora')renderBar();
+    for(const btn of $$('[data-action="save-account"]')){
+      if(btn.dataset.id!==handle)continue;
+      const active=data.accountSaved.includes(handle);
+      const label=active?'Rimuovi account salvato':'Salva account';
+      btn.setAttribute('aria-pressed',String(active));btn.title=label;btn.setAttribute('aria-label',label);
+    }
     notify(saved?'Account salvato':'Account rimosso');
   }catch{notify('Salvataggio account non disponibile. Riprova.')}
   finally{accountBusy=false}
@@ -161,7 +171,7 @@ async function results(){
     }
   }else{
     const pool=collection?members.map(findPost).filter(Boolean):feed?links:page==='salvati'?index.items.filter(p=>(data.accountSaved??[]).includes(p.handle)):index.items;
-    current=filterItems(pool,filters,query.value,data.saved,members);
+    current=filterItems(pool,filters,query.value,["account","salvati"].includes(page)?data.accountSaved:data.saved,members);
     resultTotal=current.length;
   }
   const searching=!!query.value.trim(),changed=!collection&&custom(filters,discover?{...feedDefaults,type:applied.esplora.type,sort:'recent'}:feed?feedDefaults:defaultFilters);
@@ -254,20 +264,47 @@ dialog.addEventListener('close',()=>{
   if (dialog.open) return;
   if (dialog.contains(toast)) {document.body.append(toast);toast.hidden=true}
   (opener?.isConnected?opener:$('#main')).focus({preventScroll:true});
-  focusPost=null;
+  focusPost=null;previewParent=null;profileRequest?.abort();
+  dialog.querySelector('iframe')?.remove();
 });
 dialog.addEventListener('click',e=>{
   if(e.target!==dialog)return;
   const r=dialog.getBoundingClientRect();
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) dialog.close();
 });
-function showDetail(p) {
+function showDetail(p, parent=null, preserveProfile=false) {
   if (!p) return;
+  profileRequest?.abort();
+  previewParent=parent;
   focusPost=p;
   const pos=current.indexOf(p);
-  show('',detail(p,data,Math.max(0,pos),pos<0?1:current.length),'detail');
+  show('',detail(p,data,Math.max(0,pos),pos<0?1:current.length,parent),'detail '+(p.type==='account'?'profile-detail':'post-detail'));
+  if(p.type==='account'){
+    if(!preserveProfile){profilePage=0;profileSort='recent'}
+    for(const b of $$('[data-action="profile-sort"]',dialog))b.setAttribute('aria-pressed',String(b.dataset.value===profileSort));
+    loadProfilePreview();
+  }
+}
+async function loadProfilePreview(){
+  const host=$('#profile-results',dialog),p=focusPost;
+  if(!host||p?.type!=='account')return;
+  profileRequest?.abort();
+  const controller=profileRequest=new AbortController();
+  host.innerHTML='<p class="muted" role="status">Caricamento dei post…</p>';
+  try{
+    const result=await loadDiscovery({profile:p.handle,filters:{type:'all',sort:profileSort},page:profilePage},controller.signal);
+    if(controller.signal.aborted||!host.isConnected||!dialog.open)return;
+    profilePage=result.page;
+    const pages=Math.ceil(result.count/pageSize);
+    host.innerHTML=result.items.length?'<div class="profile-preview-grid">'+result.items.map(item=>`<button type="button" class="profile-preview-post" data-action="preview-post" data-id="${esc(item.id)}" aria-label="Apri ${item.format==='carousel'?'carosello':'post'} di @${esc(item.handle)}"><span class="profile-preview-cover">${item.thumbnail?`<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(item.thumbnail)}" alt="">`:icon('instagram',28)}<span class="profile-preview-format">${icon(item.format==='carousel'?'layers':item.format==='image'?'photo':'reel',20)}</span></span><span class="profile-preview-metrics">${item.views!=null?icon('play',14)+' '+fmt(item.views):item.likes!=null?icon('heart',14)+' '+fmt(item.likes):esc(item.published||'')}</span></button>`).join('')+'</div>':'<p class="muted">Nessun post importato per questo account.</p>';
+    if(pages>1)host.innerHTML+=`<div class="steps"><button class="secondary" type="button" data-action="profile-prev" ${profilePage===0?'disabled':''}>Precedente</button><small>Pagina ${profilePage+1} di ${pages}</small><button class="secondary" type="button" data-action="profile-next" ${profilePage+1>=pages?'disabled':''}>Successiva</button></div>`;
+  }catch{
+    if(controller.signal.aborted||!host.isConnected||!dialog.open)return;
+    host.innerHTML='<p class="muted">Impossibile caricare i post. <button type="button" class="secondary" data-action="profile-retry">Riprova</button></p>';
+  }
 }
 function step(direction) {
+  if(previewParent)return;
   const i=current.indexOf(focusPost);
   if (current.length>1 && i!==-1) showDetail(current[(i+direction+current.length)%current.length]);
 }
@@ -301,7 +338,7 @@ function save(id) {
     }
   }
   if(detailOpen) {
-    if(current.includes(findPost(id)))showDetail(findPost(id));
+    if(focusPost?.id===id)showDetail(findPost(id),previewParent,true);
     else dialog.close();
   } else if (node&&!node.isConnected) $('#main').focus({preventScroll:true});
   notify(saved?'Salvato in Collezione':'Rimosso dalla Collezione',saved?action('organize','Organizza','',id):'');
@@ -380,9 +417,16 @@ const actions={
   reset,clear:()=>{query.value='';pageNo=0;shell();results();query.focus()},
   'save-account':saveAccount,'all-accounts':()=>setAccountScope('all'),'saved-accounts':()=>setAccountScope('saved'),'choose-accounts':selectAccounts,
   'view-saved-posts':()=>{accountScope='saved';persistAccountScope();go('esplora')},
-  'account-posts':handle=>{if(!data.accountSaved?.includes(handle)){notify('Salva prima questo account.');return}selectedAccounts=[handle];accountScope='selected';persistAccountScope();go('esplora')},
+  'account-posts':handle=>{showDetail(index.byId.get(handle))},
   save,organize,account,help,sources,copy:copyLink, note:editNote,
-  close:()=>dialog.close(), more:(id,btn)=>more(btn,id), detail:id=>showDetail(findPost(id)),
+  close:()=>dialog.close(),
+  'preview-post':id=>showDetail(findPost(id),focusPost?.handle),
+  'profile-back':handle=>showDetail(index.byId.get(handle),null,true),
+  'profile-prev':()=>{profilePage=Math.max(0,profilePage-1);loadProfilePreview()},
+  'profile-next':()=>{profilePage++;loadProfilePreview()},
+  'profile-retry':()=>loadProfilePreview(),
+  'profile-sort':(_,btn)=>{profileSort=btn.dataset.value;profilePage=0;for(const b of $$('[data-action="profile-sort"]',dialog))b.setAttribute('aria-pressed',String(b===btn));loadProfilePreview()},
+  more:(id,btn)=>more(btn,id), detail:id=>showDetail(findPost(id)),
   next:()=>step(1), prev:()=>step(-1),
   'page-prev':()=>selectPage(Math.max(0,pageNo-1)), 'page-next':()=>selectPage(pageNo+1),
   related:id=>{
@@ -489,7 +533,7 @@ document.addEventListener('submit',e=>{
     if(form.id==='organize')assignFolders(data,id,keys);
   }
   store();render();
-  if(focusPost&&current.includes(focusPost))showDetail(focusPost);
+  if(focusPost&&(current.includes(focusPost)||previewParent))showDetail(focusPost,previewParent,true);
   else dialog.close();
   notify(form.id==='note'?'Nota aggiornata':form.id==='account'?'Profilo aggiornato':'Collezione aggiornata');
 });
@@ -546,4 +590,4 @@ boot().catch(()=>{
   $('#results').innerHTML='<div class="empty"><h2>Impossibile caricare i profili</h2><p>Controlla la connessione e riprova.</p>'+action('retry','Ricarica','','','primary')+'</div>';
 });
 
-document.addEventListener('error',e=>{if(e.target.matches?.('.vf-cover img, img.account-photo'))e.target.remove()},true);
+document.addEventListener('error',e=>{if(e.target.matches?.('.vf-cover img, img.account-photo, .profile-preview-cover img'))e.target.remove()},true);
