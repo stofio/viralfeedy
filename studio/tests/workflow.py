@@ -110,6 +110,18 @@ def test():
                 sp.run(['ffmpeg','-v','error','-xerror','-i',path,'-f','null','-'],check=True)
             c=post(f'render/{pid}?rev=2&quality=full')
             post(f'jobs/{c}/cancel');wait(c,'cancelled')
+            if len(sys.argv)>1:
+                sys.path.insert(0,str(source))
+                os.environ['STUDIO_HOME']=tmp
+                from import_project import load
+                example=load(Path(sys.argv[1]),api)
+                job=post(f'render/{example}?rev=1&quality=hd')
+                result=wait(job)['result']
+                assert result['frames']==699
+                video=api.get(f'out/{job}/video.mp4').content
+                reference=Path(sys.argv[1]).parents[1]/'B1-wide.mp4'
+                assert api.get(f'out/{job}/captions.srt').content==reference.with_suffix('.srt').read_bytes()
+                print('Sample recreation, byte-identical MP4:',video==reference.read_bytes())
             post('logout')
             assert api.get('state').status_code==401
             print('PASS HTTP, offline worker, assets, cache, recovery and full HD. Italian synthesis:',speech)

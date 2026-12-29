@@ -31,6 +31,7 @@ class Defaults(Model):
 class Scene(Model):
     id:str=Field(pattern='^[a-zA-Z0-9-]{1,48}$')
     text:str=Field(max_length=180)
+    cues:list[tuple[int,int,str]]=Field(default_factory=list,max_length=24)
     note:str=Field(default='',max_length=500)
     label:str=Field(default='',max_length=18)
     style:Style
@@ -39,6 +40,14 @@ class Scene(Model):
     audio:str=Field(default='',pattern=r'^([a-f0-9]{64}\.wav)?$')
     @model_validator(mode='after')
     def valid(self):
+        if self.id=='all':raise ValueError('Reserved scene id')
+        if self.cues:
+            if not self.audio or ' '.join(line for _,_,line in self.cues)!=self.text:
+                raise ValueError('Timed captions must match the recorded scene')
+            prev=0
+            for start,end,line in self.cues:
+                if not line or not prev<=start<end<=60000:raise ValueError('Check cue order')
+                prev=end
         if self.image and self.style=='B9':raise ValueError('Use line or color for uploaded art')
         if any(x in self.text for x in '{}<>\\\x00\r\n'): raise ValueError('Use plain single-line captions')
         return self
@@ -55,7 +64,7 @@ class Project(Defaults):
         if len(set(s.id for s in self.scenes))!=len(self.scenes):raise ValueError('Duplicate scene')
         return self
 
-class Password(Model):
+class Password(BaseModel):
     password:str=Field(max_length=256)
 
 def lookup(c,table,key):
@@ -66,7 +75,7 @@ def lookup(c,table,key):
 @app.middleware('http')
 async def gate(req:Request,next_handler):
     path=req.url.path
-    if req.method!='GET' and req.method!='HEAD':
+    if req.method not in ('GET','HEAD'):
         limit=(12<<20) if path=='/studio/media' else (256<<10)
         length=req.headers.get('content-length','')
         if not length.isdigit() or int(length)>limit or req.headers.get('transfer-encoding'):return Response(status_code=413)
@@ -145,7 +154,10 @@ def save(item:Project,pid:int=0,rev:int=0):
         if item.channel:lookup(c,'channels',item.channel)
         for s in item.scenes:
             for key in [s.audio,s.image]:
-                if key:lookup(c,'media',key)
+                if key:
+                    media=lookup(c,'media',key)
+                    if key==s.audio and s.cues and s.cues[-1][1]>round(1000*media['seconds']):
+                        raise HTTPException(422,'Cues extend beyond recording')
         if pid:
             if not c.execute('update projects set data=?,revision=revision+1,modified=? where id=? and revision=?',(data,now(),pid,rev)).rowcount:
                 raise HTTPException(409,'A newer draft exists. Reload or save a copy.')

@@ -129,6 +129,7 @@ function editor(){
  const mediaSelect=(key,name)=>`<div class="stack short"><label>${name}<select data-field="${key}"><option value="">${key==='audio'?'Default voice':'Draw from preset'}</option>${opt(Object.fromEntries(state.media.filter(m=>!!m.seconds===(key==='audio')).map(m=>[m.id,m.name])),s[key])}</select></label>${upload(key,key==='audio'?'Upload WAV':'Upload PNG / JPEG')}</div>`
  const props=s&&tab==='Storyboard'?`<h2>Scene properties</h2>
  <label>Narration & caption<textarea rows="3" maxlength="180" data-field="text">${esc(s.text)}</textarea></label>
+ <small id="cueinfo">${s.cues?.length?s.cues.length+' timed captions. Changing text or audio resets the scene to a single caption.':''}</small>
  <label>Visual notes · never spoken<textarea rows="2" data-field="note" maxlength="500">${esc(s.note)}</textarea></label>
  <label>Screen title<input maxlength="18" data-field="label" value="${esc(s.label)}"></label>
  <label>Style<select data-field="style">${opt(styles,s.style)}</select></label>
@@ -169,6 +170,8 @@ async function save(){
    model.revision=r.revision
    if($('#saved'))$('#saved').textContent=dirty?'Saving…':'Saved · v'+r.revision
    if($('#revision'))$('#revision').max=r.revision
+   const title=$('.edit header h2')
+   if(title)title.textContent=data().name
  }).catch(e=>{dirty=true;if($('#saved'))$('#saved').textContent='Unsaved';throw e}).finally(()=>saveTask=null)
  await saveTask
 }
@@ -263,7 +266,13 @@ app.oninput=e=>{
    change();count()
  }
  if(x.dataset.field){
+   if(x.dataset.field==='text')x.value=x.value.replace(/[\r\n]+/g,' ')
+
    if(x.dataset.field==='style'&&x.value==='B9'&&current().image){x.value=current().style;warn('Select Draw from preset before switching to whiteboard.');return}
+   if(['audio','text'].includes(x.dataset.field)&&current().cues?.length){
+     current().cues=[]
+     if($('#cueinfo'))$('#cueinfo').textContent='One caption for this scene. The previous revision retains timing.'
+   }
    current()[x.dataset.field]=x.value;change()
    if(x.tagName==='SELECT')draw()
  }
@@ -283,6 +292,7 @@ app.onchange=async e=>{
     await refresh()
     if(dest!=='asset'&&scene&&model&&data().scenes.includes(scene)){
       if(!id.endsWith(dest==='audio'?'.wav':'.png'))throw Error('Wrong media type for this field')
+      if(dest==='audio')scene.cues=[]
       scene[dest]=id;change()
     }
     draw()
