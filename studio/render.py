@@ -1,6 +1,7 @@
 """Content-addressed scene renderer. Integer frame boundaries, 48 kHz mono PCM."""
 import hashlib, json, math, os, shutil, subprocess as sp, sys, tempfile, wave
 from pathlib import Path
+from voice import synthesize
 
 BASE=Path(__file__).resolve().parent
 FF=['ffmpeg','-nostdin','-v','error','-xerror','-y','-filter_threads','1','-threads','1']
@@ -62,6 +63,10 @@ def render(project,root,progress=lambda *_:None):
         with (tmp/'mix.raw').open('wb') as mix:
             for index,s in enumerate(project['scenes']):
                 protect(root)
+                if not s.get('audio'):
+                    if project.get('lang')!='it':
+                        raise ValueError('Attach a WAV for non-Italian scenes')
+                    s['audio']=synthesize(s['text'],root)
                 a=root/'media'/s['audio']
                 with wave.open(str(a)) as src:
                     if (src.getframerate(),src.getsampwidth(),src.getnchannels())!=(RATE,2,1):
