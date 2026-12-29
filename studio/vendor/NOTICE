@@ -1,0 +1,7 @@
+Stickman Video Director, MIT (see LICENSE)
+https://github.com/doorlessai/stickman-video-director/tree/a51dfdf12ddbdf48eae3a9bed0aaaccbf0b2bb88/skills/directing-stickman-videos/scripts
+b9_sketch_kit.py and b9_check_stroke_schedule.py are upstream sources.
+Only the path, geometry and timer methods are used. Optional custom alphabet data is excluded.
+motion.mjs contains selected drawing and keyframe functions from b1-ui-kit.mjs
+and b-code-motion-kit.mjs with imports pruned. No upstream installer, prompts,
+demo media, sound library or fonts are bundled or executed.
