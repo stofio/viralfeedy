@@ -1,7 +1,7 @@
 <?php
-if(PHP_SAPI==='cli' && in_array($argv[1]??'', ['collect-history','collect-saved','collect-profiles'],true)){
+if(PHP_SAPI==='cli' && in_array($argv[1]??'', ['collect-history','collect-saved','collect-profiles','collect-gambling'],true)){
     ini_set('display_errors','0');
-    vfBatchLoop(match($argv[1]){'collect-saved'=>'saved-history','collect-profiles'=>'profiles',default=>'backfill'});
+    vfBatchLoop(match($argv[1]){'collect-saved'=>'saved-history','collect-profiles'=>'profiles','collect-gambling'=>'gambling-history',default=>'backfill'});
     exit;
 }
 header('Cache-Control: private, no-store');

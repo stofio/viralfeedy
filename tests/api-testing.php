@@ -47,3 +47,8 @@ $all=vfBatchMedia(['media'=>['data'=>[['id'=>'10','media_type'=>'IMAGE','timesta
 check(count($all)===1,'Saved account history includes image posts');
 $q=vfBatchPlan([['id'=>1,'niche'=>4,'handle'=>'psych'],['id'=>2,'niche'=>9,'handle'=>'astro'],['id'=>3,'niche'=>12,'handle'=>'cards']]);
 check(count($q['todo'])===3,'Selected history includes all existing niches');
+
+$q=vfBatchPlan([['id'=>1,'niche'=>13,'handle'=>'gambling.one'],['id'=>2,'niche'=>13,'handle'=>'gambling.two']]);
+$q['scope']='gambling';
+check(count($q['todo'])===2 && vfBatchTarget($q)===VF_GAMBLING_TARGET,'Isolated gambling batch targets all public active gambling accounts');
+check(vfBatchTarget(['scope'=>9])!==vfBatchTarget($q),'Astrology scope unchanged');

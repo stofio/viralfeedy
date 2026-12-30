@@ -1,6 +1,7 @@
 <?php
 // One private, resumable import. It never enrolls an account in vf_monitor.
 const VF_BATCH_TARGET="niche IN (9,10,11) AND state='active' AND is_public=1";
+const VF_GAMBLING_TARGET="niche=13 AND state='active' AND is_public=1";
 const VF_BATCH_POLICY=['cap'=>35,'threshold'=>55];
 
 function vfBatchPlan(array $accounts):array{
@@ -32,7 +33,7 @@ function vfBatchLaunch(string $slot='backfill'):bool{
     }
     $null=['file','/dev/null','a'];
     // Only the single-file production release is executable. No input from the request.
-    $job=@proc_open(['/usr/bin/setsid','-f','/usr/bin/php',__FILE__,match($slot){'saved-history'=>'collect-saved','profiles'=>'collect-profiles',default=>'collect-history'}],
+    $job=@proc_open(['/usr/bin/setsid','-f','/usr/bin/php',__FILE__,match($slot){'saved-history'=>'collect-saved','profiles'=>'collect-profiles','gambling-history'=>'collect-gambling',default=>'collect-history'}],
         [['file','/dev/null','r'],$null,$null],$pipes,null,$env);
     return is_resource($job)&&proc_close($job)===0;
 }
@@ -65,6 +66,7 @@ function vfBatchAstrology(array $prior,array $accounts,array $events):array{
     return $s;
 }
 function vfBatchTarget(array $s):string{
+    if(($s['scope']??null)==='gambling')return VF_GAMBLING_TARGET;
     if(in_array($s['scope']??null,['saved','profiles'],true))return "niche IN (".vfNicheIds().") AND state='active' AND is_public=1";
     return VF_BATCH_TARGET.(($s['scope']??null)===9?' AND niche=9':'');
 }
@@ -211,7 +213,7 @@ function vfBatchStep(PDO $db,array &$s):void{
             vfBatchAdvance($s,null,'Media non disponibili');return;
         }
         $next=$raw?($d['media']['paging']['cursors']['after']??null):null;
-        $d['media']['data']=vfBatchMedia($d,($s['scope']??null)==='saved');
+        $d['media']['data']=vfBatchMedia($d,in_array($s['scope']??null,['saved','gambling'],true));
         $db->beginTransaction();
         $a=vfQuery($db,$sql.' FOR UPDATE',[$id,$handle])->fetch();
         if(!$a)throw new UnexpectedValueException();
@@ -278,6 +280,23 @@ function vfSavedHistoryAction(PDO $db,array $r):void{
         $s=vfBatchPlan($accounts);$s['scope']='saved';vfQueueActivate($s,$slot);
     },'saved-history');
 }
+// Separate checkpoint: never overwrite the existing astrology or saved history.
+function vfGamblingHistoryAction(PDO $db,string $do):void{
+    $slot='gambling-history';
+    vfBatchLock($db,function()use($db,$do,$slot){
+        $s=vfVault(null,$slot);
+        if($do==='pause'&&($s['status']??'')==='active'){
+            vfBatchPause($s,'Pausa manuale.');vfVault($s,$slot);return;
+        }
+        if($do==='resume'&&!empty($s['todo'])&&(($s['status']??'')!=='active'||($s['beat']??0)<time()-105)){
+            vfQueueActivate($s,$slot);return;
+        }
+        if($do!=='start'||$s)throw new DomainException('Aggiorna lo stato prima di procedere.');
+        $s=vfBatchPlan($db->query("SELECT id,handle,niche FROM vf_account WHERE ".VF_GAMBLING_TARGET." ORDER BY COALESCE(followers,0) DESC,id")->fetchAll());
+        $s['scope']='gambling';
+        vfQueueActivate($s,$slot);
+    },$slot);
+}
 // Enqueue metadata only after insertion, without modifying the history worker.
 function vfQueueProfiles(PDO $db,array $accounts):void{
     if(!$accounts)return;
@@ -294,28 +313,28 @@ function vfQueueProfiles(PDO $db,array $accounts):void{
         else vfQueueActivate($s,$slot);
     },'profiles');
 }
-function vfBatchPage(PDO $db,string $csrf):void{
-    $s=vfVault(null,'backfill');
+function vfBatchPage(PDO $db,string $csrf,bool $gambling=false):void{
+    $s=vfVault(null,$gambling?'gambling-history':'backfill');
     $cfg=vfVault();$linked=!empty($cfg['token'])&&!empty($cfg['id']);
-    $scope=($s['scope']??null)===9?'9':'9,10,11';
-    $targets=$db->query("SELECT niche,COUNT(*) n FROM vf_account WHERE ".vfBatchTarget($s)." GROUP BY niche ORDER BY niche")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $scope=$gambling?'13':(($s['scope']??null)===9?'9':'9,10,11');
+    $targets=$db->query("SELECT niche,COUNT(*) n FROM vf_account WHERE ".vfBatchTarget($gambling?['scope'=>'gambling']:$s)." GROUP BY niche ORDER BY niche")->fetchAll(PDO::FETCH_KEY_PAIR);
     $coverage=$db->query("SELECT a.niche,COUNT(DISTINCT a.id) profiles,
         SUM(p.format IN ('reel','video')) videos,
         SUM(p.format IN ('reel','video') AND p.views IS NULL) missing_views,
         SUM(p.format IN ('reel','video') AND p.views>=1000000) million,
-        SUM(p.format='carousel') carousels
+        SUM(p.format='carousel') carousels, SUM(p.format='image') images
         FROM vf_account a JOIN vf_post p ON p.account=a.id
         WHERE a.niche IN ($scope) AND a.state='active' AND a.is_public=1 AND p.visible=1
         GROUP BY a.niche")->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
-    echo '<h2>Raccolta dello storico</h2><section>';
+    echo '<h2>Raccolta dello storico'.($gambling?' · Gambling':'').'</h2><nav><a href="?admin&tab=backfill"'.(!$gambling?' class="on"':'').'>Astrologia e spiritualità</a><a href="?admin&tab=backfill&scope=gambling"'.($gambling?' class="on"':'').'>Gambling</a></nav><section>';
     foreach($targets as $id=>$count){
         $c=$coverage[$id]??[];
         echo '<article>'.vfHtml(VF_NICHES[$id]).'<strong>'.(int)($c['profiles']??0).' / '.(int)$count.'</strong>profili con post visibili
-            <p>'.(int)($c['videos']??0).' reel e video · '.(int)($c['carousels']??0).' caroselli</p>
+            <p>'.(int)($c['videos']??0).' reel e video · '.(int)($c['carousels']??0).' caroselli'.($gambling?' · '.(int)($c['images']??0).' immagini':'').'</p>
             <b>'.(int)($c['million']??0).' video con almeno 1 milione di visualizzazioni</b><br>
             <small>'.(int)($c['missing_views']??0).' video senza conteggio visualizzazioni</small></article>';
     }
-    echo '</section><p>Prima fino a 200 contenuti recenti di ogni profilo, poi le pagine precedenti a rotazione. Salviamo dati, link e metriche di reel, video e caroselli. Nessun file multimediale scaricato. La coda dei monitorati resta invariata.</p>
+    echo '</section><p>Prima fino a 200 contenuti recenti di ogni profilo, poi le pagine precedenti a rotazione. Salviamo dati, link e metriche di reel, video, caroselli'.($gambling?' e immagini':'').'. Nessun file multimediale scaricato. La coda dei monitorati resta invariata.</p>
     <p>Massimo 35 richieste/ora. Pagine ridotte al 45% e al 50% di utilizzo Meta, pausa automatica al 55%. Puoi chiudere la pagina. Verifica dopo 30 giorni.</p>';
     if(!$linked)echo '<p><a href="?admin&tab=meta"><b>Collega Instagram ↗</b></a> · Una raccolta in attesa parte automaticamente se colleghi Instagram entro 48 ore dall’avvio.</p>';
     echo '<form method="post"><input type="hidden" name="csrf" value="'.vfHtml($csrf).'">';
@@ -331,7 +350,7 @@ function vfBatchPage(PDO $db,string $csrf):void{
         if($s['todo']&&(!$active||$stale))echo '<button name="do" value="resume">Riprendi raccolta</button>';
     }
     if($scope==='9')echo '<a href="/?zodiac=top#esplora">Più visti ↗</a> <a href="/?zodiac=1m#esplora">Solo 1M+ ↗</a> ';
-    echo '<a href="?admin&tab=backfill">Aggiorna stato</a> <a href="/#esplora">Apri Esplora ↗</a></form>';
+    echo '<a href="?admin&tab=backfill'.($gambling?'&scope=gambling':'').'">Aggiorna stato</a> <a href="/#esplora">Apri Esplora ↗</a></form>';
     if($s){
         echo '<section>';
         foreach(['Primo passaggio'=>$s['checked'].' / '.$s['total'],'Storici completati'=>$s['complete'],'Profili in coda'=>count($s['todo']),'Pagine elaborate'=>$s['pages'],'Post esaminati'=>$s['read'],'Nuovi post'=>$s['added'],'Esclusi o incompleti'=>count($s['errors'])] as $label=>$n)

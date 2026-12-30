@@ -347,7 +347,10 @@ function vfAdmin(PDO $db):void {
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!hash_equals($token,(string)($_POST['csrf']??''))){http_response_code(403);exit;}
         try{
-            if(($_GET['tab']??'')==='backfill')vfBatchAction($db,(string)($_POST['do']??''));
+            if(($_GET['tab']??'')==='backfill'){
+                if(($_GET['scope']??'')==='gambling')vfGamblingHistoryAction($db,(string)($_POST['do']??''));
+                else vfBatchAction($db,(string)($_POST['do']??''));
+            }
             elseif(($_GET['tab']??'')==='import'){
                 switch($_POST['do']??''){
                     case 'previewProfiles':
@@ -401,7 +404,7 @@ function vfAdmin(PDO $db):void {
             echo '<small>'.vfHtml($label).' · '.($totals[$id]??0).'</small> &nbsp; ';
     }
     if($tab==='import'){vfImportProfilesPage($db,$niches,$token);echo '</main></html>';return;}
-    if($tab==='backfill'){vfBatchPage($db,$token);return;}
+    if($tab==='backfill'){vfBatchPage($db,$token,($_GET['scope']??'')==='gambling');return;}
     if($tab==='meta'){vfMetaPage($token,$nonce);return;}
     if($tab==='api_testing'){vfTestPage($db,$nonce,$token);return;}
     if($tab==='posts'){
