@@ -52,3 +52,19 @@ $q=vfBatchPlan([['id'=>1,'niche'=>13,'handle'=>'gambling.one'],['id'=>2,'niche'=
 $q['scope']='gambling';
 check(count($q['todo'])===2 && vfBatchTarget($q)===VF_GAMBLING_TARGET,'Isolated gambling batch targets all public active gambling accounts');
 check(vfBatchTarget(['scope'=>9])!==vfBatchTarget($q),'Astrology scope unchanged');
+
+require __DIR__.'/../server/backend.php';
+$state=['accounts'=>['one','two']];
+vfAccountFolderChange($state,['folder_action'=>'create','name'=>'Test A']);
+vfAccountFolderChange($state,['folder_action'=>'create','name'=>'Test B']);
+[$a,$b]=array_column($state['folders'],'key');
+vfAccountFolderChange($state,['folder_action'=>'add','key'=>$a,'handles'=>['one','two']]);
+vfAccountFolderChange($state,['folder_action'=>'add','key'=>$b,'handles'=>['one']]);
+check($state['folders'][0]['ids']===['one','two'] && $state['folders'][1]['ids']===['one'],'Multi-folder accounts');
+vfAccountFolderChange($state,['folder_action'=>'move','key'=>$b,'handles'=>['two']]);
+check($state['folders'][0]['ids']===['one']&&$state['folders'][1]['ids']===['one','two'],'Move accounts');
+vfAccountFolderChange($state,['folder_action'=>'rename','key'=>$b,'name'=>'Renamed']);
+check($state['folders'][1]['name']==='Renamed','Rename folder');
+vfAccountFolderChange($state,['folder_action'=>'delete','key'=>$a]);
+check($state['accounts']===['one','two']&&count($state['folders'])===1,'Delete folder preserves saved accounts');
+try{vfAccountFolderChange($state,['folder_action'=>'add','key'=>$b,'handles'=>['unknown']]);throw new RuntimeException('Unsaved account accepted');}catch(DomainException $e){}

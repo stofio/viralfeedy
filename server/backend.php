@@ -338,6 +338,38 @@ function vfImportProfilesPage(PDO $db,array $niches,string $csrf):void {
       <button class="on" name="do" value="commitProfiles">Importa '.$count.' profili attivi</button>
       <button name="do" value="cancelProfiles">Annulla</button></form>';
 }
+function vfAccountFolderChange(array &$state,array $r):void{
+    $folders=$state['folders']??[];
+    $op=$r['folder_action']??'';
+    $key=$r['key']??'';
+    $idx=array_search($key,array_column($folders,'key'),true);
+    if(in_array($op,['create','rename'],true)){
+        $name=is_string($r['name']??null)?trim($r['name']):'';
+        if(!preg_match('/^.{1,35}$/uD',$name))throw new DomainException('Inserisci un nome (massimo 35 caratteri).');
+        foreach($folders as $f)if(strcasecmp($f['name'],$name)===0&&($op==='create'||$f['key']!==$key))throw new DomainException('Esiste già una raccolta con questo nome.');
+        if($op==='create'){
+            if(count($folders)>=200)throw new DomainException('Limite di 200 raccolte.');
+            $folders[]=['key'=>'a'.bin2hex(random_bytes(8)),'name'=>$name,'ids'=>[]];
+        }else{
+            if($idx===false)throw new DomainException('Raccolta non disponibile.');
+            $folders[$idx]['name']=$name;
+        }
+    }elseif($op==='delete'){
+        if($idx===false)throw new DomainException('Raccolta non disponibile.');
+        array_splice($folders,$idx,1);
+    }elseif(in_array($op,['move','add','remove'],true)){
+        if($idx===false&& !($op==='move'&&$key==='none'))throw new DomainException('Raccolta non disponibile.');
+        $handles=$r['handles']??null;
+        if(!is_array($handles)||!$handles||count($handles)>5000)throw new DomainException('Seleziona account validi.');
+        foreach($handles as $h)if(!is_string($h)||!in_array($h,$state['accounts'],true))throw new DomainException('Account non salvato. Aggiorna la pagina.');
+        $handles=array_values(array_unique($handles));
+        if($op==='move')foreach($folders as &$f)$f['ids']=array_values(array_diff($f['ids'],$handles));
+        unset($f);
+        if($op==='remove')$folders[$idx]['ids']=array_values(array_diff($folders[$idx]['ids'],$handles));
+        elseif($idx!==false)$folders[$idx]['ids']=array_values(array_unique([...$folders[$idx]['ids'],...$handles]));
+    }else throw new DomainException('Azione raccolta sconosciuta.');
+    $state['folders']=$folders;
+}
 function vfAdmin(PDO $db):void {
     $token=$_SESSION['csrf']??=bin2hex(random_bytes(24));
     if(isset($_GET['manual']))vfManual($db,$token);

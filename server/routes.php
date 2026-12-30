@@ -170,7 +170,7 @@ if(isset($_GET['directory']) || isset($_GET['admin'])){
 // Apply filters before paging. Limit the wide caption/thumbnail fetch to one page.
 // Reserved private-beta administrator ID (no registered users yet).
 const VF_SAVED_ACCOUNT_OWNER=0;
-function vfSavedAccounts(PDO $db,?array $change=null):array{
+function vfSavedAccounts(PDO $db,?array $change=null,?array &$folders=null):array{
     // The private beta has one administrator. Use its encrypted server vault,
     // independent of whether the optional registration table has been installed.
     if(!$db->query("SELECT GET_LOCK('vf_bookmarks',5)")->fetchColumn())throw new DomainException('Salvataggi occupati.');
@@ -186,11 +186,17 @@ function vfSavedAccounts(PDO $db,?array $change=null):array{
             $state=['accounts'=>$old];vfVault($state,'bookmarks');
         }
         if($change!==null){
+            if(isset($change['folder_action']))vfAccountFolderChange($state,$change);
+            else {
             $handle=$change['handle'];
             if($change['saved']){
                 if(!vfQuery($db,"SELECT id FROM vf_account WHERE handle=? AND is_public=1 AND state='active' AND niche IN (".vfNicheIds().")",[$handle])->fetchColumn())throw new DomainException('Account non disponibile.');
                 $state['accounts']=array_values(array_unique([...$state['accounts'],$handle]));
-            }else $state['accounts']=array_values(array_filter($state['accounts'],fn($h)=>$h!==$handle));
+            }else {
+                $state['accounts']=array_values(array_filter($state['accounts'],fn($h)=>$h!==$handle));
+                foreach($state['folders']??[] as $i=>$f)$state['folders'][$i]['ids']=array_values(array_diff($f['ids'],[$handle]));
+            }
+            }
             vfVault($state,'bookmarks');
         }
         $active=[];
@@ -198,7 +204,9 @@ function vfSavedAccounts(PDO $db,?array $change=null):array{
             $marks=implode(',',array_fill(0,count($chunk),'?'));
             $active=array_merge($active,vfQuery($db,"SELECT handle FROM vf_account WHERE handle IN ($marks) AND is_public=1 AND state='active' AND niche IN (".vfNicheIds().")",$chunk)->fetchAll(PDO::FETCH_COLUMN));
         }
-        sort($active);return $active;
+        sort($active);
+        $folders=array_map(fn($f)=>['key'=>$f['key'],'name'=>$f['name'],'ids'=>array_values(array_intersect($f['ids'],$active))],$state['folders']??[]);
+        return $active;
     }finally{$db->query("SELECT RELEASE_LOCK('vf_bookmarks')");}
 }
 function vfAccountCsrf():void{
@@ -219,8 +227,9 @@ if(isset($_GET['saved_accounts'])||isset($_GET['saved_history'])){
                 'queued'=>count($s['todo']??[]),'added'=>$s['added']??0,'errors'=>count($s['errors']??[]),
                 'note'=>$s['note']??'','stale'=>($s['status']??'')==='active'&&($s['beat']??0)<time()-105],JSON_THROW_ON_ERROR);
         }else{
-            if($r!==null && (!is_array($r)||!is_string($r['handle']??null)||!preg_match('/^[a-z0-9_.]{1,30}$/D',$r['handle'])||!is_bool($r['saved']??null))){http_response_code(400);exit('{}');}
-            echo json_encode(['accounts'=>vfSavedAccounts($db,$r),'csrf'=>$_SESSION['csrf']],JSON_THROW_ON_ERROR);
+            if($r!==null && (!is_array($r)||(!isset($r['folder_action'])&&(!is_string($r['handle']??null)||!preg_match('/^[a-z0-9_.]{1,30}$/D',$r['handle'])||!is_bool($r['saved']??null))))){http_response_code(400);exit('{}');}
+            $folders=[];$accounts=vfSavedAccounts($db,$r,$folders);
+            echo json_encode(['accounts'=>$accounts,'folders'=>$folders,'csrf'=>$_SESSION['csrf']],JSON_THROW_ON_ERROR);
         }
     }catch(DomainException $e){http_response_code(409);echo json_encode(['error'=>$e->getMessage()]);}
     catch(Throwable $e){error_log('Viralfeedy bookmarks/history: '.get_class($e).' '.(int)$e->getCode());http_response_code(503);echo '{"error":"Servizio non disponibile."}';}

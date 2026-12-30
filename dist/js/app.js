@@ -15,6 +15,55 @@ let previewParent=null,profilePage=0,profileSort='recent',profileRequest;
 let focusPost=null,noticeTimer,opener,popupButton,lastFocus,pageNo=0;
 let index,data,full,denied,links,linkMap;
 let accountScope='all',selectedAccounts=[],accountToken='',accountBusy=false;
+let accountFolder='all',accountSelecting=false,accountSelection=new Set(),organizeHandles=[],folderBusy=false;
+const accountFolders=()=>data.accountFolders??[];
+const activeAccountFolder=()=>accountFolders().find(f=>f.key===accountFolder);
+function accountFolderHandles(){
+  return accountFolder==='all'?data.accountSaved:accountFolder==='none'?data.accountSaved.filter(h=>!accountFolders().some(f=>f.ids.includes(h))):activeAccountFolder()?.ids??[];
+}
+function acceptAccountFolders(result){
+  data.accountFolders=Array.isArray(result.folders)?result.folders:[];
+  if(!['all','none'].includes(accountFolder)&&!activeAccountFolder())accountFolder='all';
+  accountSelection=new Set([...accountSelection].filter(h=>data.accountSaved.includes(h)));
+}
+function accountCollectionBar(){
+  const groups=[{key:'all',name:'Tutti i salvati',ids:data.accountSaved},{key:'none',name:'Senza raccolta',ids:data.accountSaved.filter(h=>!accountFolders().some(f=>f.ids.includes(h)))},...accountFolders()];
+  return `<div class="folders" role="group" aria-label="Raccolte account">${groups.map(f=>`<button class="folder-chip" data-action="account-folder" data-key="${esc(f.key)}" aria-pressed="${accountFolder===f.key}">${icon(f.key==='all'?'bookmark':'folder',17)} ${esc(f.name)} <b>${f.ids.length}</b></button>`).join('')}
+    ${activeAccountFolder()?control('account-folder-edit','Modifica raccolta account','edit'):''}
+    ${action('account-folder-new','Nuova raccolta','plus','','secondary')}</div>
+    <div class="folders" role="group" aria-label="Organizza account">
+      <button class="folder-chip" data-action="account-select-mode" aria-pressed="${accountSelecting}">${accountSelecting?'Annulla selezione':'Seleziona account'}</button>
+      ${accountSelecting?`<button class="folder-chip" data-action="account-select-all">Seleziona tutti i risultati</button><button class="folder-chip" data-action="account-select-clear">Deseleziona tutti</button><button class="folder-chip" data-action="account-organize-bulk" ${accountSelection.size?'':'disabled'}>Organizza (${accountSelection.size})</button>`:''}
+      <button class="folder-chip" data-action="view-saved-posts">Vedi tutti i post</button><button class="folder-chip" data-action="collect-saved">Raccogli tutti i post</button></div>`;
+}
+function editAccountFolder(edit=false){
+  const f=edit?activeAccountFolder():null;
+  show(f?'Modifica raccolta account':'Nuova raccolta account',`<form id="account-folder-form" class="fields" data-key="${esc(f?.key??'')}"><label>Nome della raccolta<input name="name" value="${esc(f?.name??'')}" maxlength="35" required autofocus></label><div class="btns">${f?action('account-folder-delete','Elimina','trash','','danger'):''}<button class="primary">${f?'Salva':'Crea raccolta'}</button></div></form>`);
+}
+function organizeAccounts(handles){
+  organizeHandles=[...new Set(handles)].filter(h=>data.accountSaved.includes(h));
+  if(!organizeHandles.length)return;
+  if(!accountFolders().length){notify('Crea prima una raccolta.');editAccountFolder();return}
+  show('Organizza account',`<form id="account-organize-form" class="fields"><p>${organizeHandles.length} account selezionati.</p>
+    <label>Operazione<select name="op"><option value="move">Sposta (rimuovi dalle altre raccolte)</option><option value="add">Aggiungi anche a questa raccolta</option><option value="remove">Rimuovi dalla raccolta scelta</option></select></label>
+    <label>Raccolta<select name="key" required>${accountFolders().map(f=>`<option value="${esc(f.key)}" ${f.key===accountFolder?'selected':''}>${esc(f.name)}</option>`).join('')}<option value="none">Senza raccolta (solo Sposta)</option></select></label>
+    <button class="primary">Applica</button></form>`);
+}
+async function changeAccountFolder(change){
+  if(folderBusy)return;folderBusy=true;
+  try{
+    if(!accountToken)await getSavedAccounts();
+    await getSavedAccounts(change);
+    if(change.folder_action==='create'){
+      accountFolder=accountFolders().find(f=>f.name===change.name)?.key??'all';
+      query.value='';pageNo=0;
+    }
+    if(['move','add','remove'].includes(change.folder_action)){accountSelection.clear();accountSelecting=false}
+    if(dialog.open)dialog.close();
+    render();notify('Raccolte account aggiornate');
+  }catch(err){notify(err.message||'Raccolta non disponibile.')}
+  finally{folderBusy=false}
+}
 function persistAccountScope(){
   try{localStorage.setItem('vf.accountScope',JSON.stringify({scope:accountScope,selected:selectedAccounts}))}catch{}
 }
@@ -23,14 +72,14 @@ async function getSavedAccounts(change){
   if(res.status===403&&change){await getSavedAccounts();return getSavedAccountsRetry(change)}
   const result=await res.json();
   if(!res.ok||!Array.isArray(result.accounts)||typeof result.csrf!=='string')throw Error(result.error||'Salvataggi non disponibili.');
-  data.accountSaved=result.accounts;accountToken=result.csrf;
+  data.accountSaved=result.accounts;accountToken=result.csrf;acceptAccountFolders(result);
   selectedAccounts=selectedAccounts.filter(h=>data.accountSaved.includes(h));
 }
 async function getSavedAccountsRetry(change){
   const res=await fetch('?saved_accounts',{method:'POST',headers:{'Content-Type':'application/json','X-VF-CSRF':accountToken},body:JSON.stringify(change)});
   const result=await res.json();
   if(!res.ok||!Array.isArray(result.accounts))throw Error(result.error||'Salvataggi non disponibili.');
-  data.accountSaved=result.accounts;accountToken=result.csrf;
+  data.accountSaved=result.accounts;accountToken=result.csrf;acceptAccountFolders(result);
   selectedAccounts=selectedAccounts.filter(h=>data.accountSaved.includes(h));
 }
 async function saveAccount(handle){
@@ -73,7 +122,7 @@ async function historyRequest(change){
 async function openSavedHistory(){
   try{
     const s=await historyRequest();
-    const accounts=(data.accountSaved??[]).map(h=>index.byId.get(h)).filter(Boolean);
+    const accounts=(accountSelecting&&accountSelection.size?[...accountSelection]:accountFolderHandles()).map(h=>index.byId.get(h)).filter(Boolean);
     const status=s.status==='idle'?'Nessuna raccolta':s.status==='active'?'In corso':s.status==='paused'?'In pausa':'Terminata';
     show('Raccogli tutti i post',`<div class="fields"><p><strong>${status}</strong> · ${s.complete}/${s.total} profili completati · ${s.added} nuovi post · ${s.errors} non disponibili</p><p role="status">${esc(s.note)}</p>
       ${s.queued?`<div class="btns"><button class="secondary" data-action="history-refresh">Aggiorna stato</button>${s.status==='active'&&!s.stale?'<button class="secondary" data-action="history-pause">Pausa</button>':'<button class="primary" data-action="history-resume">Riprendi</button>'}</div>`:
@@ -180,7 +229,7 @@ function shell() {
 }
 
 function renderBar(){
-  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed'||page==='esplora',page==='esplora')+(page==='esplora'?accountScopeBar():page==='salvati'?'<div class="folders"><button class="folder-chip" data-action="view-saved-posts">Vedi tutti i post degli account salvati</button><button class="folder-chip" data-action="collect-saved">Raccogli tutti i post</button></div>':'');
+  $('#toolbar').innerHTML=page==='impostazioni'?'':page==='collezione'?collectionBar(data,folder):filterBar(index,draft,folded,page==='feed'||page==='esplora',page==='esplora')+(page==='esplora'?accountScopeBar():page==='salvati'?accountCollectionBar():'');
 }
 async function results(){
   const ticket=++requestId;
@@ -207,7 +256,7 @@ async function results(){
       current=[];resultTotal=0;feedUnavailable=true;
     }
   }else{
-    const pool=collection?members.map(findPost).filter(Boolean):feed?links:page==='salvati'?index.items.filter(p=>(data.accountSaved??[]).includes(p.handle)):index.items;
+    const pool=collection?members.map(findPost).filter(Boolean):feed?links:page==='salvati'?index.items.filter(p=>accountFolderHandles().includes(p.handle)):index.items;
     current=filterItems(pool,filters,query.value,["account","salvati"].includes(page)?data.accountSaved:data.saved,members);
     resultTotal=current.length;
   }
@@ -230,7 +279,7 @@ async function results(){
     ${page==='feed'&&links.length?action('add','Aggiungi link','plus','','add-link'):''}
     ${page==='account'&&full?`<button data-action="sample" aria-pressed="${f.sample}" class="sample">${icon('lock',15)}Selezione 50</button>`:''}
     ${page==='esplora'?action('sources','Fonti e date','help','','credit-link'):''}`;
-  const renderData={...data,layout:activeLayout()};
+  const renderData={...data,layout:activeLayout(),accountSelecting:page==='salvati'&&accountSelecting,accountSelection};
   host.className='posts '+renderData.layout;
   host.innerHTML=current.length?(discover?current:current.slice(pageNo*pageSize,(pageNo+1)*pageSize)).map(p=>card(p,renderData)).join(''):discover&&(feedUnavailable||(!searching&&!changed&&!discoveries.size&&accountScope==='all'))?'<div class="empty"><h2>'+(feedUnavailable?'Feed non disponibile':'Ancora nessun post')+'</h2><p>'+(feedUnavailable?'Ricarica per riprovare.':'Prova un altro formato o torna dopo la prossima raccolta.')+'</p><a class="primary" href="#account">Esplora gli account</a></div>':discover&&accountScope!=='all'&&!searching?'<div class="empty"><h2>Nessun post per questi account</h2><p>Salva altri account o modifica la selezione e i filtri.</p><a class="primary" href="#salvati">Account salvati</a></div>':page==='salvati'&&!data.accountSaved?.length?'<div class="empty"><h2>Nessun account salvato</h2><p>Salva un account dal catalogo o da un post.</p><a class="primary" href="#account">Esplora gli account</a></div>':empty(searching,page,folder!=='all',links.length);
   end.innerHTML=pages>1?`<form id="page-form">
@@ -261,7 +310,7 @@ function route() {
   if(hash.startsWith('catalogo=')){location.reload();return}
   page=Object.hasOwn(names,hash)?hash:'esplora';
   filters={...(applied[page]??defaultFilters)};
-  query.value=''; folder='all'; pageNo=0;
+  query.value=''; folder='all'; pageNo=0; accountFolder='all';accountSelecting=false;accountSelection.clear();
   draft={...filters};
   openMenu(false); render(); window.scrollTo(0,0);
 }
@@ -351,7 +400,7 @@ function more(btn,id) {
   hidePopup();
   popupButton=btn;
   btn.setAttribute('aria-expanded','true');
-  popup.innerHTML=action('organize','Organizza in raccolte','folder',id)+action('note',data.notes[id]?'Modifica nota':'Aggiungi nota','edit',id)
+  popup.innerHTML=(findPost(id).type==='account'&&data.accountSaved.includes(findPost(id).handle)?action('account-organize-one','Organizza account in raccolte','folder',findPost(id).handle):action('organize','Organizza in raccolte','folder',id))+action('note',data.notes[id]?'Modifica nota':'Aggiungi nota','edit',id)
     +action('copy','Copia link','copy',id)+(findPost(id).discovered?'':findPost(id).type==='account'?action('add','Aggiungi al feed','plus',id):action('edit-link','Modifica link','edit',id)+action('delete-link','Elimina dal feed','trash',id));
   popup.hidden=false;
   const b=btn.getBoundingClientRect();
@@ -458,7 +507,17 @@ const actions={
   'collect-saved':()=>openSavedHistory(),
   'history-pause':()=>savedHistoryCommand('pause'),'history-resume':()=>savedHistoryCommand('resume'),'history-refresh':()=>openSavedHistory(),
   'history-select-all':()=>{for(const c of $$('#saved-history-form input[type=checkbox]'))c.checked=true},
-  'view-saved-posts':()=>{accountScope='saved';persistAccountScope();go('esplora')},
+  'view-saved-posts':()=>{if(accountSelecting&&accountSelection.size){selectedAccounts=[...accountSelection];accountScope='selected'}else if(accountFolder!=='all'){selectedAccounts=accountFolderHandles();if(!selectedAccounts.length){notify('Nessun account nella raccolta.');return}accountScope='selected'}else accountScope='saved';persistAccountScope();go('esplora')},
+  'account-folder':(_,btn)=>{accountFolder=btn.dataset.key;pageNo=0;accountSelection.clear();query.value='';render()},
+  'account-folder-new':()=>editAccountFolder(),'account-folder-edit':()=>editAccountFolder(true),
+  'account-folder-delete':()=>show('Elimina raccolta account',`<p>Gli account rimarranno in Tutti i salvati. Eliminare “${esc(activeAccountFolder().name)}”?</p><div class="btns">${action('close','Annulla','','','secondary')}${action('account-folder-confirm-delete','Elimina','trash','','danger')}</div>`),
+  'account-folder-confirm-delete':()=>changeAccountFolder({folder_action:'delete',key:accountFolder}),
+  'account-select-mode':()=>{accountSelecting=!accountSelecting;accountSelection.clear();render()},
+  'account-select-toggle':h=>{if(accountSelection.has(h))accountSelection.delete(h);else accountSelection.add(h);renderBar();results()},
+  'account-select-all':()=>{current.forEach(p=>accountSelection.add(p.handle));renderBar();results()},
+  'account-select-clear':()=>{accountSelection.clear();renderBar();results()},
+  'account-organize-one':h=>organizeAccounts([h]),
+  'account-organize-bulk':()=>organizeAccounts([...accountSelection]),
   'account-posts':handle=>{showDetail(index.byId.get(handle))},
   save,organize,account,help,sources,copy:copyLink, note:editNote,
   close:()=>dialog.close(),
@@ -522,6 +581,8 @@ document.addEventListener('submit',e=>{
   e.preventDefault();
   const form=e.target, fields=new FormData(form);
   const values=Object.fromEntries(fields);
+  if(form.id==='account-folder-form'){changeAccountFolder({folder_action:form.dataset.key?'rename':'create',key:form.dataset.key,name:values.name.trim()});return}
+  if(form.id==='account-organize-form'){changeAccountFolder({folder_action:values.op,key:values.key,handles:organizeHandles});return}
   if(form.id==='saved-history-form'){savedHistoryCommand('start',fields.getAll('handles'));return}
   if(form.id==='account-select'){selectedAccounts=fields.getAll('handles');dialog.close();setAccountScope('selected');return}
   if(form.id==='filters'){readDraft();applyFilters();return}
