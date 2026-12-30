@@ -13,7 +13,7 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-G
 const VF_NICHES=[
     4=>'Psicologia e crescita personale',6=>'Business e marketing',3=>'Fitness e benessere',
     9=>'Astrologia e zodiaco',10=>'Tarocchi e divinazione',11=>'Spiritualità ed esoterismo',
-    12=>'Pokémon TCG'
+    12=>'Pokémon TCG',13=>'Gambling'
 ];
 const VF_SUBTOPICS=[
     9=>['Segni zodiacali','Oroscopo','Tema natale e ascendente','Compatibilità tra segni',
@@ -38,7 +38,39 @@ const VF_SUBTOPICS=[
          'Spacchettamenti e pull',
          'Carte vintage e di alto valore',
          'Collezioni e raccoglitori',
-         'Collezioni per Pokémon']
+         'Collezioni per Pokémon'],
+    13=>['Meme e comicità gambling',
+         'Casinò e intrattenimento',
+         'Slot machine e jackpot',
+         'Blackjack',
+         'Baccarat',
+         'Roulette',
+         'Craps e giochi da tavolo',
+         'Poker - cash game',
+         'Poker - tornei',
+         'Poker - vlog e streaming',
+         'Poker - strategia e studio',
+         'Poker - media e cultura',
+         'Poker - mindset e psicologia',
+         'Scommesse sportive - generali',
+         'Scommesse sportive - NFL e football',
+         'Scommesse sportive - NBA e basket',
+         'Scommesse sportive - MLB e baseball',
+         'Scommesse sportive - NHL e hockey',
+         'Scommesse sportive - MMA e boxe',
+         'Scommesse sportive - calcio',
+         'Fantasy sports e DFS',
+         'Ippica',
+         'Lotterie e gratta e vinci',
+         'Casinò online e streaming',
+         'Las Vegas e cultura casinò',
+         'Notizie e industria gaming',
+         'Matematica e probabilità',
+         'Gioco responsabile e recupero',
+         'Mercati predittivi',
+         'Bingo e altri giochi',
+         'Esports betting',
+         'Video poker']
 ];
 function vfNicheIds():string{return implode(',',array_keys(VF_NICHES));}
 function vfTaxonomy():array{
